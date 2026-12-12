@@ -1,0 +1,701 @@
+#include "MainComponent.h"
+#include <cmath>
+
+namespace
+{
+const juce::Colour background { 0xff1a1817 }, panel { 0xff232120 }, line { 0xff3d3936 }, text { 0xffece7df },
+                   muted { 0xffa39b90 }, amber { 0xffe6a15c }, selectedRow { 0xff433427 }, problemRed { 0xffff8f85 };
+
+juce::Font font (float h, bool bold = false)
+{
+    return juce::Font (juce::FontOptions ("Helvetica Neue", h, bold ? juce::Font::bold : juce::Font::plain));
+}
+
+juce::String plural (int n, const juce::String& noun) { return juce::String (n) + " " + noun + (n == 1 ? "" : "s"); }
+} // namespace
+
+OneLookAndFeel::OneLookAndFeel()
+    : juce::LookAndFeel_V4 (ColourScheme (background, panel, panel, line, text, selectedRow, text, amber, text))
+{
+    setDefaultSansSerifTypefaceName ("Helvetica Neue");
+    setColour (juce::TextButton::buttonColourId, panel.brighter (0.06f));
+    setColour (juce::ToggleButton::tickColourId, amber);
+    setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::TableHeaderComponent::backgroundColourId, panel);
+    setColour (juce::TableHeaderComponent::textColourId, muted);
+    setColour (juce::TableHeaderComponent::outlineColourId, line);
+    setColour (juce::TextEditor::highlightColourId, amber.withAlpha (0.35f));
+    setColour (juce::TextEditor::focusedOutlineColourId, amber);
+    setColour (juce::PropertyComponent::backgroundColourId, panel);
+    setColour (juce::PropertyComponent::labelTextColourId, text);
+    setColour (juce::TextPropertyComponent::backgroundColourId, background);
+    setColour (juce::TextPropertyComponent::outlineColourId, line);
+    setColour (juce::TextPropertyComponent::textColourId, text);
+}
+
+juce::Font OneLookAndFeel::getTextButtonFont (juce::TextButton&, int) { return font (14.0f); }
+
+//==============================================================================
+RowList::RowList()
+{
+    list.setRowHeight (23);
+    list.setRowSelectedOnMouseDown (false);
+    addAndMakeVisible (list);
+}
+
+void RowList::setRows (std::vector<Row> r, bool twoValues)
+{
+    rows = std::move (r);
+    two = twoValues;
+    list.updateContent();
+    list.setVerticalPosition (0.0);
+    list.repaint();
+}
+
+juce::String RowList::getNameForRow (int i)
+{
+    if (! juce::isPositiveAndBelow (i, getNumRows())) return {};
+    const auto& r = rows[(size_t) i];
+    return r.heading ? r.label : r.label + ": " + r.a + (two ? ", " + r.b : juce::String());
+}
+
+void RowList::paintListBoxItem (int i, juce::Graphics& g, int w, int h, bool)
+{
+    if (! juce::isPositiveAndBelow (i, getNumRows())) return;
+    const auto& r = rows[(size_t) i];
+    auto b = juce::Rectangle<int> (w, h).reduced (2, 0).withTrimmedRight (8);
+    g.setColour (line.withAlpha (0.6f));
+    g.drawHorizontalLine (h - 1, 0.0f, (float) w);
+    const int value = two ? b.getWidth() * 27 / 100 : b.getWidth() / 2;
+    auto right = b.removeFromRight (value), left = two ? b.removeFromRight (value) : juce::Rectangle<int>();
+    g.setFont (font (13.5f, r.heading));
+    g.setColour (r.heading ? amber : muted);
+    g.drawText (r.label, r.heading && ! two ? b.getUnion (right) : b, juce::Justification::centredLeft);
+    if (! r.heading) g.setColour (text);
+    if (two) g.drawText (r.a, left.withTrimmedLeft (6), juce::Justification::centredRight);
+    if (two || ! r.heading) g.drawText (two ? r.b : r.a, right.withTrimmedLeft (6), juce::Justification::centredRight);
+}
+
+//==============================================================================
+// Reads presets on a worker thread so a slow USB stick doesn't freeze the window.
+class MainComponent::Importer : public juce::ThreadWithProgressWindow
+{
+public:
+    Importer (MainComponent& m, juce::StringArray p)
+        : ThreadWithProgressWindow ("Importing presets", true, true, 10000, "Stop", &m),
+          owner (m), dir (m.library.presetsDir()), paths (std::move (p)), known (m.library.ids()) {}
+
+    void run() override
+    {
+        result = Library::prepareImport (dir, paths, known,
+                                         [this] (double p) { setProgress (p); return ! threadShouldExit(); });
+    }
+    void threadComplete (bool) override { owner.finishImport(); }   // deletes this
+    Library::Import result;
+
+private:
+    MainComponent& owner;
+    juce::File dir;
+    juce::StringArray paths;
+    std::set<juce::String> known;
+};
+
+// One editable value. Untouched fields are never written, so rounding can't alter them.
+class MainComponent::EditField : public juce::TextPropertyComponent
+{
+public:
+    EditField (const juce::String& label, const juce::String& initialText, std::string k, const m1p::Param* p = nullptr)
+        : TextPropertyComponent (label, 200, false), key (std::move (k)), param (p), initial (initialText), current (initialText)
+    {
+        setPreferredHeight (27);
+        refresh();
+    }
+    void setText (const juce::String& t) override { current = t; }
+    juce::String getText() const override { return current; }
+    bool changed() const { return current != initial; }
+
+    double number() const
+    {
+        const auto t = current.trim().toStdString();
+        char* end = nullptr;
+        double v = std::strtod (t.c_str(), &end);
+        const bool pitch = param->unit == m1p::Unit::pitch;
+        const double lo = pitch ? m1p::pitchToHz (param->lo) : param->lo, hi = pitch ? m1p::pitchToHz (param->hi) : param->hi;
+        if (t.empty() || end != t.c_str() + t.size() || ! (v >= lo - 1e-6 && v <= hi + 0.5))
+            throw Library::Error ((juce::String (param->label) + " must be a number from " + juce::String (juce::roundToInt (std::ceil (lo)))
+                                   + " to " + juce::String (juce::roundToInt (hi))).toStdString());
+        return juce::jlimit (param->lo, param->hi, pitch ? m1p::hzToPitch (v) : v);
+    }
+
+    const std::string key;
+    const m1p::Param* const param;
+
+private:
+    juce::String initial, current;
+};
+
+//==============================================================================
+MainComponent::MainComponent (Library& l) : library (l)
+{
+    setLookAndFeel (&lnf);
+    juce::LookAndFeel::setDefaultLookAndFeel (&lnf);     // for menus and message boxes
+
+    for (auto* c : std::initializer_list<juce::Component*> { &search, &category, &mood, &favorites, &duplicates, &importBtn, &exportBtn,
+             &removeBtn, &table, &hint, &title, &subtitle, &status, &editBtn, &saveBtn, &cancelBtn, &tagsLabel, &notesLabel, &tags, &notes,
+             &rows, &editor })
+        addAndMakeVisible (c);
+
+    search.setTextToShowWhenEmpty ("Search names, tags, notes and synths", muted);
+    search.setTitle ("Search presets");
+    search.setJustification (juce::Justification::centredLeft);
+    search.setFont (font (15.0f));
+    search.onTextChange = [this] { refilter(); };
+    search.onEscapeKey = [this] { search.clear(); refilter(); };
+    category.setTitle ("Category");
+    mood.setTitle ("Mood");
+    category.onChange = mood.onChange = favorites.onClick = duplicates.onClick = [this] { refilter(); };
+    duplicates.setTooltip ("Show presets with the same sound under different names");
+    importBtn.onClick = [this] { chooseImport(); };
+    exportBtn.onClick = [this] { chooseExport(); };
+    removeBtn.onClick = [this] { removeSelected(); };
+    editBtn.onClick = [this] { beginEdit(); };
+    saveBtn.onClick = [this]
+    {
+        // A field still being typed in commits when it loses focus, which JUCE reports asynchronously.
+        saveBtn.grabKeyboardFocus();
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer (this)] { if (safe != nullptr) safe->saveEdit(); });
+    };
+    cancelBtn.onClick = [this] { showSelection(); };
+
+    auto& header = table.getHeader();
+    using H = juce::TableHeaderComponent;
+    const int flags = H::visible | H::resizable | H::sortable;
+    header.addColumn ("", colFavorite, 30, 30, 30, H::visible | H::sortable);
+    header.addColumn ("Name", colName, 230, 100, -1, flags);
+    header.addColumn ("Category", colCategory, 95, 50, -1, flags);
+    header.addColumn ("Mood", colMood, 95, 50, -1, flags);
+    header.addColumn ("Synths", colSynths, 190, 60, -1, flags);
+    header.addColumn ("Tags", colTags, 110, 50, -1, flags);
+    header.setSortColumnId (colName, true);
+    header.setStretchToFitActive (true);
+    table.setMultipleSelectionEnabled (true);
+    table.setRowHeight (26);
+    table.setTitle ("Presets");
+
+    hint.setJustificationType (juce::Justification::centred);
+    hint.setColour (juce::Label::textColourId, muted);
+    hint.setInterceptsMouseClicks (false, false);
+    title.setFont (font (21.0f, true));
+    title.setMinimumHorizontalScale (0.6f);
+    for (auto* m : { &subtitle, &tagsLabel, &notesLabel, &status }) { m->setFont (font (13.0f)); m->setColour (juce::Label::textColourId, muted); }
+    subtitle.setJustificationType (juce::Justification::topLeft);
+    tags.setJustification (juce::Justification::centredLeft);
+    notes.setMultiLine (true);
+    notes.setReturnKeyStartsNewLine (true);
+    tags.setTitle ("Tags");
+    notes.setTitle ("Notes");
+    tags.onFocusLost = notes.onFocusLost = tags.onReturnKey = [this] { commitNotes(); };
+
+    setWantsKeyboardFocus (true);
+    setSize (1180, 760);
+    refreshFilters();
+    refilter();
+    showSelection();
+    if (library.warning().isNotEmpty()) say (library.warning(), true);
+}
+
+MainComponent::~MainComponent()
+{
+    importer.reset();
+    commitNotes();
+    table.setModel (nullptr);
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    setLookAndFeel (nullptr);
+}
+
+void MainComponent::say (const juce::String& message, bool problem)
+{
+    status.setColour (juce::Label::textColourId, problem ? problemRed : muted);
+    status.setText (message, juce::sendNotificationAsync);
+    status.setTooltip (message);
+}
+
+void MainComponent::attempt (const std::function<void()>& f)
+{
+    try { f(); } catch (const std::exception& e) { say (e.what(), true); }
+}
+
+//==============================================================================
+void MainComponent::refreshFilters()
+{
+    auto fill = [this] (juce::ComboBox& box, const juce::String& all, juce::String Entry::* field)
+    {
+        const auto previous = box.getSelectedId() > 1 ? box.getText() : juce::String();
+        std::set<juce::String> values;
+        for (const auto& [id, e] : library.entries()) if ((e.*field).isNotEmpty()) values.insert (e.*field);
+        box.clear (juce::dontSendNotification);
+        box.addItem (all, 1);
+        int id = 1, chosen = 1;
+        for (const auto& v : values) { box.addItem (v, ++id); if (v == previous) chosen = id; }
+        box.setSelectedId (chosen, juce::dontSendNotification);
+    };
+    fill (category, "All categories", &Entry::category);
+    fill (mood, "All moods", &Entry::mood);
+}
+
+void MainComponent::refilter()
+{
+    const auto keep = selectedIds();
+    const auto words = juce::StringArray::fromTokens (search.getText(), true);
+    std::map<juce::String, int> counts;
+    if (duplicates.getToggleState()) for (const auto& [id, e] : library.entries()) ++counts[e.sound];
+
+    std::vector<const Entry*> found;
+    for (const auto& [id, e] : library.entries())
+    {
+        if (category.getSelectedId() > 1 && e.category != category.getText()) continue;
+        if (mood.getSelectedId() > 1 && e.mood != mood.getText()) continue;
+        if (favorites.getToggleState() && ! e.favorite) continue;
+        if (duplicates.getToggleState() && counts[e.sound] < 2) continue;
+        const auto all = juce::StringArray { e.name, e.category, e.mood, e.group, e.comment, e.notes, e.tags.joinIntoString (" "),
+                                             e.synthNames() }.joinIntoString ("\n");
+        if (std::all_of (words.begin(), words.end(), [&] (const juce::String& w) { return w.trim().isEmpty() || all.containsIgnoreCase (w); }))
+            found.push_back (&e);
+    }
+
+    auto compare = [this] (const Entry& a, const Entry& b)
+    {
+        switch (sortColumn)
+        {
+            case colFavorite: return (int) b.favorite - (int) a.favorite;
+            case colCategory: return a.category.compareIgnoreCase (b.category);
+            case colMood:     return a.mood.compareIgnoreCase (b.mood);
+            case colSynths:   return a.synthNames().compareIgnoreCase (b.synthNames());
+            case colTags:     return a.tags.joinIntoString (",").compareIgnoreCase (b.tags.joinIntoString (","));
+            default:          return 0;
+        }
+    };
+    std::sort (found.begin(), found.end(), [&] (const Entry* a, const Entry* b)
+    {
+        if (duplicates.getToggleState() && a->sound != b->sound) return a->sound < b->sound;   // keep matches together
+        int c = compare (*a, *b);
+        if (c == 0) c = a->name.compareNatural (b->name);
+        if (c == 0) return a->id < b->id;
+        return sortForwards ? c < 0 : c > 0;
+    });
+
+    visible.clear();
+    for (const auto* e : found) visible.push_back (e->id);
+    table.updateContent();
+    selectIds (keep);
+    table.repaint();
+
+    hint.setText (library.entries().empty()
+                      ? "Your library is empty.\n\nOn the Moog One, export your presets to a USB stick.\nThen drop the stick's folder here, or choose Import."
+                      : "No presets match.", juce::dontSendNotification);
+    hint.setVisible (visible.empty());
+}
+
+juce::StringArray MainComponent::selectedIds() const
+{
+    juce::StringArray ids;
+    const auto set = table.getSelectedRows();
+    for (int i = 0; i < set.size(); ++i)
+        if (juce::isPositiveAndBelow (set[i], (int) visible.size())) ids.add (visible[(size_t) set[i]]);
+    return ids;
+}
+
+void MainComponent::selectIds (const juce::StringArray& ids)
+{
+    juce::SparseSet<int> set;
+    for (int i = 0; i < (int) visible.size(); ++i) if (ids.contains (visible[(size_t) i])) set.addRange ({ i, i + 1 });
+    table.setSelectedRows (set, juce::dontSendNotification);
+    if (! set.isEmpty()) table.scrollToEnsureRowIsOnscreen (set[0]);
+    if (selectedIds() != ids) selectedRowsChanged (0);       // something selected was filtered out
+}
+
+void MainComponent::select (const juce::StringArray& names)
+{
+    juce::StringArray ids;
+    for (const auto& id : visible) if (names.contains (library.find (id)->name)) ids.add (id);
+    selectIds (ids);
+    showSelection();
+}
+
+void MainComponent::selectedRowsChanged (int)
+{
+    if (mode == Mode::edit)                                  // don't lose an edit to a stray click
+    {
+        const bool touched = std::any_of (fields.begin(), fields.end(), [] (auto* f) { return f->changed(); });
+        if (touched) { say ("Save or cancel the copy you are editing first", true); return; }
+    }
+    showSelection();
+}
+
+void MainComponent::sortOrderChanged (int column, bool forwards)
+{
+    sortColumn = column;
+    sortForwards = forwards;
+    refilter();
+}
+
+//==============================================================================
+void MainComponent::showSelection()
+{
+    commitNotes();
+    const auto ids = selectedIds();
+    exportBtn.setEnabled (! ids.isEmpty());
+    removeBtn.setEnabled (! ids.isEmpty());
+    exportBtn.setButtonText (ids.size() > 1 ? "Export " + juce::String (ids.size()) + "..." : juce::String ("Export..."));
+    shownId = {};
+
+    attempt ([&]
+    {
+        if (ids.size() == 1)
+        {
+            const auto& e = *library.find (ids[0]);
+            const auto p = library.preset (e.id);
+            std::vector<RowList::Row> out;
+            for (int s = 1; s <= 3; ++s)
+            {
+                if (! e.synths[(size_t) s - 1].enabled) continue;
+                juce::String section;
+                for (const auto& q : m1p::params())
+                {
+                    const auto raw = p.raw (m1p::paramKey (s, q));
+                    if (! raw) continue;
+                    if (section != q.section)
+                    {
+                        section = q.section;
+                        out.push_back ({ "Synth " + juce::String (s) + " " + e.synths[(size_t) s - 1].name + ": " + section, {}, {}, true });
+                    }
+                    out.push_back ({ q.label, m1p::display (raw, q.unit), {} });
+                }
+            }
+            rows.setRows (std::move (out), false);
+            title.setText (e.name.isEmpty() ? "(unnamed)" : e.name, juce::dontSendNotification);
+            juce::StringArray about { e.category, e.mood, e.group };
+            about.removeEmptyStrings();
+            juce::StringArray lines { about.joinIntoString (", ") };
+            lines.add (e.comment);
+            if (const auto same = library.duplicatesOf (e); ! same.isEmpty()) lines.add ("Same sound as " + same.joinIntoString (", "));
+            lines.removeEmptyStrings();
+            subtitle.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
+            tags.setText (e.tags.joinIntoString (", "), false);
+            notes.setText (e.notes, false);
+            shownId = e.id;
+            setMode (Mode::view);
+        }
+        else if (ids.size() == 2)
+        {
+            const auto &a = *library.find (ids[0]), &b = *library.find (ids[1]);
+            const auto changes = m1p::Preset::diff (library.preset (a.id), library.preset (b.id));
+            std::vector<RowList::Row> known { { "Parameter", a.name, b.name, true } }, other;
+            for (const auto& c : changes)
+            {
+                if (const auto k = m1p::findParam (c.key))
+                    known.push_back ({ "Synth " + juce::String (k->synth) + " " + k->param->section + ": " + k->param->label,
+                                       m1p::display (c.a, k->param->unit), m1p::display (c.b, k->param->unit) });
+                else other.push_back ({ c.key.rfind ("/meta/", 0) == 0 ? "Label: " + c.key.substr (6) : c.key, m1p::display (c.a, m1p::Unit::plain), m1p::display (c.b, m1p::Unit::plain) });
+            }
+            if (! other.empty()) known.push_back ({ "Other differences", {}, {}, true });
+            known.insert (known.end(), other.begin(), other.end());
+            rows.setRows (std::move (known), true);
+            title.setText (plural ((int) changes.size(), "difference"), juce::dontSendNotification);
+            subtitle.setText ("Between " + a.name + " and " + b.name, juce::dontSendNotification);
+            setMode (Mode::compare);
+        }
+        else
+        {
+            title.setText (ids.isEmpty() ? juce::String() : plural (ids.size(), "preset") + " selected", juce::dontSendNotification);
+            subtitle.setText (ids.isEmpty() ? "Select a preset to see its settings, or two to compare them." : "", juce::dontSendNotification);
+            setMode (Mode::empty);
+        }
+    });
+}
+
+void MainComponent::setMode (Mode m)
+{
+    mode = m;
+    for (auto* c : std::initializer_list<juce::Component*> { &editBtn, &tagsLabel, &tags, &notesLabel, &notes }) c->setVisible (m == Mode::view);
+    for (auto* c : std::initializer_list<juce::Component*> { &saveBtn, &cancelBtn, &editor }) c->setVisible (m == Mode::edit);
+    rows.setVisible (m == Mode::view || m == Mode::compare);
+    if (m != Mode::edit) { fields.clear(); editor.clear(); }
+    resized();
+}
+
+void MainComponent::commitNotes()
+{
+    const auto* e = library.find (shownId);
+    if (mode != Mode::view || e == nullptr) return;
+    if (tags.getText() == e->tags.joinIntoString (", ") && notes.getText() == e->notes) return;
+    attempt ([&]
+    {
+        library.annotate (e->id, e->favorite, tags.getText(), notes.getText());
+        tags.setText (e->tags.joinIntoString (", "), false);
+        table.repaint();
+    });
+}
+
+void MainComponent::toggleFavorite (const juce::String& id)
+{
+    commitNotes();
+    if (const auto* e = library.find (id))
+        attempt ([&] { library.annotate (id, ! e->favorite, e->tags.joinIntoString (","), e->notes); refilter(); });
+}
+
+//==============================================================================
+void MainComponent::beginEdit()
+{
+    commitNotes();
+    const auto* e = library.find (shownId);
+    if (e == nullptr) return;
+    attempt ([&]
+    {
+        const auto p = library.preset (e->id);
+        fields.clear();
+        editor.clear();
+        auto add = [this] (juce::Array<juce::PropertyComponent*>& section, EditField* f) { section.add (f); fields.push_back (f); };
+
+        juce::Array<juce::PropertyComponent*> labels;
+        for (const auto& [label, key, value] : std::initializer_list<std::tuple<const char*, const char*, juce::String>> {
+                 { "Name", "name", e->name }, { "Category", "category", e->category }, { "Mood", "mood", e->mood },
+                 { "Group", "group", e->group }, { "Comment", "comment", e->comment } })
+            add (labels, new EditField (label, value, key));
+        editor.addSection ("Preset", labels);
+
+        for (int s = 1; s <= 3; ++s)
+        {
+            if (! e->synths[(size_t) s - 1].enabled) continue;
+            juce::Array<juce::PropertyComponent*> section;
+            for (const auto& q : m1p::params())
+            {
+                const auto key = m1p::paramKey (s, q);
+                if (! q.editable() || ! p.has (key)) continue;
+                const double v = p.number (key);
+                const bool pitch = q.unit == m1p::Unit::pitch;
+                add (section, new EditField (juce::String (q.label) + (pitch ? " (Hz)" : ""),
+                                             pitch ? juce::String (m1p::pitchToHz (v), 1) : juce::String (v, 4), key, &q));
+            }
+            editor.addSection ("Synth " + juce::String (s) + " " + e->synths[(size_t) s - 1].name, section);
+        }
+        title.setText ("Copy of " + e->name, juce::dontSendNotification);
+        subtitle.setText ("Give the copy its own name. The original stays unchanged.", juce::dontSendNotification);
+        setMode (Mode::edit);
+    });
+}
+
+void MainComponent::saveEdit()
+{
+    if (mode != Mode::edit) return;
+    attempt ([&]
+    {
+        std::map<std::string, juce::String> meta;
+        std::map<std::string, double> values;
+        for (const auto* f : fields)
+        {
+            if (! f->changed()) continue;
+            if (f->param != nullptr) values[f->key] = f->number();
+            else meta[f->key] = f->getText();
+        }
+        const auto id = library.saveCopy (shownId, meta, values);
+        setMode (Mode::empty);
+        refreshFilters();
+        if (! search.isEmpty() || category.getSelectedId() > 1 || mood.getSelectedId() > 1 || favorites.getToggleState() || duplicates.getToggleState())
+        {
+            search.clear();                                  // make sure the new preset is visible
+            category.setSelectedId (1, juce::dontSendNotification);
+            mood.setSelectedId (1, juce::dontSendNotification);
+            favorites.setToggleState (false, juce::dontSendNotification);
+            duplicates.setToggleState (false, juce::dontSendNotification);
+        }
+        refilter();
+        selectIds ({ id });
+        showSelection();
+        say ("Saved " + library.find (id)->name + " as a new preset");
+    });
+}
+
+//==============================================================================
+void MainComponent::importPaths (const juce::StringArray& paths)
+{
+    if (importer != nullptr) return;
+    if (mode == Mode::edit) { say ("Save or cancel the copy you are editing first", true); return; }
+    commitNotes();
+    importer = std::make_unique<Importer> (*this, paths);
+    importer->launchThread();
+}
+
+void MainComponent::finishImport()
+{
+    const auto done = std::move (importer);
+    const auto& r = done->result;
+    attempt ([&]
+    {
+        library.commit (r);
+        refreshFilters();
+        refilter();
+        if (r.found == 0) { say ("No Moog One presets (.m1p files) found there", true); return; }
+        auto m = "Added " + plural ((int) r.added.size(), "preset") + ", already had " + juce::String (r.alreadyHad);
+        if (r.cancelled) m << ". Stopped early";
+        if (! r.failed.empty())
+            m << ". " << plural ((int) r.failed.size(), "file") << " could not be read, first: " << r.failed[0].first << " (" << r.failed[0].second << ")";
+        say (m, ! r.failed.empty());
+    });
+}
+
+void MainComponent::chooseImport()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose a USB stick, folder or presets", juce::File ("/Volumes"), "*.m1p");
+    using F = juce::FileBrowserComponent;
+    chooser->launchAsync (F::openMode | F::canSelectFiles | F::canSelectDirectories | F::canSelectMultipleItems,
+                          [this] (const juce::FileChooser& c)
+    {
+        juce::StringArray paths;
+        for (const auto& f : c.getResults()) paths.add (f.getFullPathName());
+        if (! paths.isEmpty()) importPaths (paths);
+    });
+}
+
+void MainComponent::chooseExport()
+{
+    const auto ids = selectedIds();
+    chooser = std::make_unique<juce::FileChooser> ("Choose where to export", juce::File ("/Volumes"));
+    using F = juce::FileBrowserComponent;
+    chooser->launchAsync (F::openMode | F::canSelectDirectories, [this, ids] (const juce::FileChooser& c)
+    {
+        const auto folder = c.getResult();
+        if (folder == juce::File()) return;
+        attempt ([&] { say ("Exported " + plural (library.exportTo (ids, folder).size(), "preset") + " to " + folder.getFullPathName()); });
+    });
+}
+
+void MainComponent::removeSelected()
+{
+    const auto ids = selectedIds();
+    if (ids.isEmpty() || mode == Mode::edit) return;
+    const auto what = ids.size() == 1 ? library.find (ids[0])->name : plural (ids.size(), "preset");
+    question = juce::AlertWindow::showScopedAsync (
+        juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+            .withTitle ("Remove " + what + "?")
+            .withMessage ("The preset files go to the Trash. Their tags and notes are deleted. Nothing changes on the Moog One.")
+            .withButton ("Remove").withButton ("Cancel").withAssociatedComponent (this),
+        [this, ids] (int result)
+        {
+            if (result != 1) return;
+            setMode (Mode::empty);                           // drop unsaved notes for the removed preset
+            attempt ([&]
+            {
+                for (const auto& id : ids) library.remove (id);
+                say ("Removed " + plural (ids.size(), "preset"));
+            });
+            refreshFilters();
+            refilter();
+            showSelection();
+        });
+}
+
+//==============================================================================
+void MainComponent::paintRowBackground (juce::Graphics& g, int row, int w, int h, bool selected)
+{
+    if (selected) g.fillAll (selectedRow);
+    else if (row % 2) g.fillAll (juce::Colours::white.withAlpha (0.02f));
+    juce::ignoreUnused (w, h);
+}
+
+void MainComponent::paintCell (juce::Graphics& g, int row, int column, int w, int h, bool)
+{
+    if (! juce::isPositiveAndBelow (row, (int) visible.size())) return;
+    const auto* e = library.find (visible[(size_t) row]);
+    if (e == nullptr) return;
+    if (column == colFavorite)
+    {
+        juce::Path star;
+        star.addStar ({ (float) w * 0.5f, (float) h * 0.5f }, 5, 3.2f, 7.0f);
+        g.setColour (e->favorite ? amber : muted.withAlpha (0.5f));
+        if (e->favorite) g.fillPath (star); else g.strokePath (star, juce::PathStrokeType (1.0f));
+        return;
+    }
+    const auto s = column == colName ? (e->name.isEmpty() ? juce::String ("(unnamed)") : e->name)
+                 : column == colCategory ? e->category : column == colMood ? e->mood
+                 : column == colSynths ? e->synthNames() : e->tags.joinIntoString (", ");
+    g.setFont (font (14.0f, column == colName));
+    g.setColour (column == colName ? text : muted);
+    g.drawText (s, 6, 0, w - 10, h, juce::Justification::centredLeft);
+}
+
+void MainComponent::cellClicked (int row, int column, const juce::MouseEvent&)
+{
+    if (column == colFavorite && mode != Mode::edit && juce::isPositiveAndBelow (row, (int) visible.size()))
+        toggleFavorite (visible[(size_t) row]);
+}
+
+bool MainComponent::keyPressed (const juce::KeyPress& k)
+{
+    const auto cmd = juce::ModifierKeys::commandModifier;
+    if (k == juce::KeyPress ('f', cmd, 0)) { search.grabKeyboardFocus(); search.selectAll(); return true; }
+    if (k == juce::KeyPress ('i', cmd, 0)) { chooseImport(); return true; }
+    if (k == juce::KeyPress ('e', cmd, 0) && mode == Mode::view) { beginEdit(); return true; }
+    if (k == juce::KeyPress ('s', cmd, 0) && mode == Mode::edit) { saveBtn.triggerClick(); return true; }
+    return false;
+}
+
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (background);
+    auto b = getLocalBounds();
+    b.removeFromTop (54);
+    b.removeFromBottom (28);
+    g.setColour (panel);
+    g.fillRect (b.removeFromRight (juce::jmax (360, getWidth() * 36 / 100)));
+    g.setColour (line);
+    g.drawHorizontalLine (53, 0.0f, (float) getWidth());
+    g.drawHorizontalLine (getHeight() - 28, 0.0f, (float) getWidth());
+}
+
+void MainComponent::resized()
+{
+    auto b = getLocalBounds();
+    status.setBounds (b.removeFromBottom (28).reduced (8, 2));
+    auto bar = b.removeFromTop (54).reduced (12, 11);
+    removeBtn.setBounds (bar.removeFromRight (84));
+    bar.removeFromRight (8);
+    exportBtn.setBounds (bar.removeFromRight (96));
+    bar.removeFromRight (8);
+    importBtn.setBounds (bar.removeFromRight (90));
+    bar.removeFromRight (10);
+    duplicates.setBounds (bar.removeFromRight (104));
+    favorites.setBounds (bar.removeFromRight (98));
+    bar.removeFromRight (6);
+    mood.setBounds (bar.removeFromRight (130));
+    bar.removeFromRight (8);
+    category.setBounds (bar.removeFromRight (140));
+    bar.removeFromRight (8);
+    search.setBounds (bar);
+
+    auto d = b.removeFromRight (juce::jmax (360, getWidth() * 36 / 100)).reduced (16, 12);
+    table.setBounds (b);
+    hint.setBounds (b.withTrimmedTop (30));
+    auto top = d.removeFromTop (30);
+    if (mode == Mode::view) { editBtn.setBounds (top.removeFromRight (104)); top.removeFromRight (8); }
+    if (mode == Mode::edit)
+    {
+        saveBtn.setBounds (top.removeFromRight (92));
+        top.removeFromRight (8);
+        cancelBtn.setBounds (top.removeFromRight (74));
+        top.removeFromRight (8);
+    }
+    title.setBounds (top);
+    subtitle.setBounds (d.removeFromTop (juce::jlimit (1, 4, juce::StringArray::fromLines (subtitle.getText()).size()) * 17 + 8));
+    if (mode == Mode::view)
+    {
+        tagsLabel.setBounds (d.removeFromTop (20));
+        tags.setBounds (d.removeFromTop (27));
+        d.removeFromTop (4);
+        notesLabel.setBounds (d.removeFromTop (20));
+        notes.setBounds (d.removeFromTop (56));
+    }
+    d.removeFromTop (10);
+    rows.setBounds (d);
+    editor.setBounds (d);
+}

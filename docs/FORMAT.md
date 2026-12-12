@@ -6,7 +6,7 @@ Worked out from two public sample presets, both `/p/version 14`. Items marked *i
 - No checksum seen
 - Values are JSON-like: `true`, `0`, `0.5`, `"text"`, `[3, 1]`, `null`
 - Some numbers end in ` #raw`; meaning unknown
-- Decimals are single precision
+- Decimals are single precision, written with up to 16 significant digits
 
 | Path | Meaning |
 | --- | --- |

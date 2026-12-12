@@ -1,35 +1,43 @@
 # OneLib
 
-A librarian for the Moog One, with a live editor planned. It runs locally in your browser.
+A macOS librarian for the Moog One, with a live editor planned.
 
-Moog One presets move by USB stick: the One exports each preset as an `.m1p` file, and OneLib imports those files so you can search, tag, compare and edit copies of them.
+Moog One presets move by USB stick: the One exports each preset as an `.m1p` file. OneLib imports those files so you can search, tag, compare and edit copies of them, then export them back to a stick.
 
 **Status:** early. Reading, editing and exporting files works. Loading an edited file back into a Moog One has **not been tested yet**.
 
-## Run it
+## Build
 
-Needs Node 22 or newer. There is nothing to install.
+Needs Xcode and CMake.
 
-    npm start
+    git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git external/JUCE
+    cmake -B build -G Xcode
+    cmake --build build --config Release --target OneLib
 
-Then open http://localhost:4747.
+The app is in `build/OneLib_artefacts/Release/`. `tools/package.sh` builds it, runs the tests and makes a release zip in `dist/`.
 
-## Get presets in
+## Use
 
-1. Put a USB stick in the One's USB Type A port.
-2. On the One, go to Settings, Library, Export, Presets. Choose Select All, then Export.
-3. Move the stick to your Mac, enter its folder in OneLib (such as `/Volumes/MOOG`) and choose Import from folder.
+1. Put a USB stick in the One's USB Type A port. On the One, go to Settings, Library, Export, Presets. Choose Select All, then Export.
+2. Move the stick to your Mac and drop its folder on the OneLib window, or choose Import. Importing the same files again is safe; exact copies are skipped.
+3. Select one preset to see its settings, or two to compare them.
+4. Edit a copy changes labels, mixer levels, filter cutoff and resonance, level and pan.
+5. Select presets and choose Export to write them to a folder or stick.
 
-Importing the same files again is safe; exact copies are skipped.
+Shortcuts: Cmd+F search, Cmd+I import, Cmd+E edit a copy, Cmd+S save the copy.
 
 ## How your presets are protected
 
 - Imported presets are never modified. An edit is always saved as a new preset.
 - Exporting never overwrites a file. If the name is taken, a number is added.
-- Presets live in `library/`, which git ignores, so they are not uploaded to GitHub. Back that folder up yourself, or set `ONELIB_LIBRARY` to keep it elsewhere.
+- Removing a preset moves its file to the Trash.
+- The library is in `~/Library/Application Support/OneLib/`. Include it in your backups. Set `ONELIB_LIBRARY_ROOT` to use a different folder.
 
 ## Tests
 
-    npm test
+    cmake --build build --config Release --target OneLibTests OneLibSnapshot
+    ctest --test-dir build -C Release
+    build/OneLibTests_artefacts/Release/OneLibTests path/to/*.m1p      # also check real presets
+    build/OneLibSnapshot_artefacts/Release/OneLibSnapshot out.png <library folder> [--edit] [preset] [preset]
 
 See [docs/PLAN.md](docs/PLAN.md) for the roadmap and [docs/FORMAT.md](docs/FORMAT.md) for the file format.

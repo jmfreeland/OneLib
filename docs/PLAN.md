@@ -10,6 +10,8 @@ A dependable librarian for the Moog One first, then as much live editing as its 
 - The 2019 manual lists NRPNs for most front panel controls on each synth. Effects, the mod matrix, the arpeggiator and the sequencer are not listed.
 - The One therefore cannot be kept fully in sync with the screen. The file is the source of truth.
 
+Built as a native JUCE app, like LARP 300. The window is a plain component, so a plugin version stays possible if the live editor makes one useful.
+
 ## Phase 1: Librarian (built, needs hardware test)
 
 - [x] Lossless `.m1p` reading and writing
@@ -19,6 +21,7 @@ A dependable librarian for the Moog One first, then as much live editing as its 
 - [x] Compare two presets
 - [x] Edit a copy: name, category, mood, group, comment, mixer, filters, level, pan
 - [x] Export to a folder
+- [x] Standalone macOS app
 - [ ] **Hardware test** (below)
 - [ ] Import a full real export and fix whatever it turns up
 
@@ -28,7 +31,7 @@ Everything after this depends on the result.
 
 1. Export all presets and one complete User Space from the One. Note the firmware version.
 2. Import the presets into OneLib.
-3. Choose a simple bright preset, then Edit a copy. Name it `ONELIB TEST` and set the ladder cutoff to about 300 Hz.
+3. Choose a simple bright preset that uses the ladder filter, then Edit a copy. Name it `ONELIB TEST` and set the ladder cutoff to about 300 Hz.
 4. Export it to the stick, in the same folder the One used for its own presets.
 5. Import it on the One and compare it with the original.
 
@@ -43,7 +46,7 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 
 ## Phase 3: Live editor
 
-- Send NRPNs from Chrome using Web MIDI
+- Send NRPNs over MIDI
 - Map file values to NRPN values by moving one control at a time and comparing exports
 - Follow knob movements, with the One's MIDI Control Output set to NRPN
 - Audition presets by Program and Bank change, which the manual mentions for Performance Sets
