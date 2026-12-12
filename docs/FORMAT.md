@@ -1,18 +1,36 @@
-# `.m1p` format notes
+# Moog One file formats
 
-Worked out from two public sample presets, both `/p/version 14`. Items marked *inferred* have not been confirmed on hardware.
+## `.m1u` User Space
 
-- ASCII text with LF line endings, one `key value` pair per line, about 3,200 lines
+An SQLite 3 database. Seen from UI version 2.0.8.
+
+| Table | Contents |
+| --- | --- |
+| `presets` | Name, comment, synth names and `data`, which is the `/p/...` part of an `.m1p` file, byte for byte |
+| `tags`, `preset_tags` | Type (`SINGLE`, `MULTI`, `LAYER`, `SPLIT`), category, mood and group |
+| `sets` | Performance Set slots: set, bank 1-8 (A-H), preset 1-8, and the preset's id |
+| `set_descriptions` | Performance Set number, order, name and notes |
+| `effects_presets`, `mod_matrix_presets`, `sequence_presets`, `midi_map_presets` | Named presets of each kind |
+| `snapshots` | Automatic saves of edits in progress |
+| `global` | One `settings` row in the same key/value text form |
+
+An `.m1p` file is nine `/meta/...` lines followed by `data`. Rebuilding them this way matched 100 of 100 files exported by the One itself.
+
+## `.m1p` preset
+
+Worked out from 395 presets in one User Space (`/p/version` 6, 9, 10 and 14) and two public samples. Items marked *inferred* have not been confirmed on hardware.
+
+- ASCII text with LF line endings, one `key value` pair per line, 3,000 to 13,000 lines
 - No checksum seen
 - Values are JSON-like: `true`, `0`, `0.5`, `"text"`, `[3, 1]`, `null`
 - Some numbers end in ` #raw`; meaning unknown
-- Decimals are single precision, written with up to 16 significant digits
+- Decimals are single precision, written with 20 decimals by firmware 2 and up to 16 significant digits before that
 
 | Path | Meaning |
 | --- | --- |
-| `/meta/*` | Name, category, mood, group, comment, synth names |
+| `/meta/*` | Type, name, category, mood, group, comment, synth names |
 | `/p/version` | Format version |
-| `/p/part/t/1..3/` | The three synths; `en` is on or off |
+| `/p/part/t/1..3/` | The three synths; `in/local/on` is on or off. `en` is not: it is false for many synths that play |
 | `/p/part/las-fx/1..2/` | Master effects (*inferred*) |
 
 Within a synth, under `p/`:

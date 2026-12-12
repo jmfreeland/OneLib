@@ -107,7 +107,18 @@ void Preset::setNumber (const std::string& key, double value)
         if (value != std::floor (value)) throw Error (key + " needs a whole number");
         line.value = std::to_string ((long long) value);
     }
-    else line.value = formatNumber (value);
+    else
+    {
+        // Firmware 2 writes 20 decimals, older firmware the shortest form. Keep to the file's style.
+        const auto point = old.find ('.');
+        if (point != std::string::npos && old.size() - point == 21)
+        {
+            char buf[400];
+            std::snprintf (buf, sizeof buf, "%.20f", (double) (float) value);
+            line.value = buf;
+        }
+        else line.value = formatNumber (value);
+    }
 }
 
 std::string Preset::soundText() const

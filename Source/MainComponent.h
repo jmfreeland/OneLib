@@ -28,6 +28,25 @@ private:
     bool two = false;
 };
 
+// One Performance Set: banks A-H down, presets 1-8 across.
+class SetGrid : public juce::Component
+{
+public:
+    struct Cell { juce::String id, name, category; bool present = false, matches = true; };
+    SetGrid();
+    ~SetGrid() override;
+    void setCells (std::vector<Cell>);                   // 64, A1 first
+    void setSelected (const juce::StringArray& ids);
+    std::function<void (const juce::String& id, bool addToSelection)> onPick;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    struct Pad;
+    juce::Rectangle<int> cellBounds (int index) const;
+    std::vector<std::unique_ptr<Pad>> pads;
+};
+
 class MainComponent : public juce::Component,
                       public juce::FileDragAndDropTarget,
                       private juce::TableListBoxModel
@@ -40,6 +59,7 @@ public:
     void commitNotes();                                  // saves edited tags and notes, if any
     void select (const juce::StringArray& names);        // used by the snapshot tool
     void beginEdit();
+    void showSet (int index);                            // -1 for all presets
     void saveEdit();
 
     void paint (juce::Graphics&) override;
@@ -53,7 +73,7 @@ private:
     class Importer;
     class EditField;
     enum class Mode { empty, view, compare, edit };
-    enum Column { colFavorite = 1, colName, colCategory, colMood, colSynths, colTags };
+    enum Column { colFavorite = 1, colName, colCategory, colMood, colSynths, colTags, colSlot };
 
     // TableListBoxModel
     int getNumRows() override { return (int) visible.size(); }
@@ -66,10 +86,15 @@ private:
 
     void refreshFilters();
     void refilter();                                     // rebuilds the table, keeping the selection
-    juce::StringArray selectedIds() const;
+    juce::StringArray tableIds() const;
+    juce::StringArray selectedIds() const;               // from the grid or the table, whichever is showing
+    void selectionChanged();
+    void updateGrid();
+    void pick (const juce::String& id, bool addToSelection);
     void selectIds (const juce::StringArray&);
     void showSelection();
     void setMode (Mode);
+    int subtitleHeight (int width) const;
     void toggleFavorite (const juce::String& id);
     void chooseImport();
     void chooseExport();
@@ -87,7 +112,11 @@ private:
     juce::String shownId;
 
     juce::TextEditor search;
-    juce::ComboBox category, mood;
+    juce::ComboBox category, mood, view;
+    juce::Label count;
+    SetGrid grid;
+    int shownSet = -1;                                   // index into library.sets()
+    juce::StringArray gridSelection;
     juce::ToggleButton favorites { "Favorites" }, duplicates { "Duplicates" };
     juce::TextButton importBtn { "Import..." }, exportBtn { "Export..." }, removeBtn { "Remove" };
     juce::TableListBox table { {}, this };

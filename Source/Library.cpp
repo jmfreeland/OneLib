@@ -3,6 +3,8 @@
 
 namespace
 {
+constexpr int indexVersion = 2;              // raise when makeEntry reads presets differently
+
 juce::String hashOf (const std::string& bytes) { return juce::SHA256 (bytes.data(), bytes.size()).toHexString().substring (0, 20); }
 
 std::string readBytes (const juce::File& f)
@@ -29,9 +31,10 @@ Entry makeEntry (const m1p::Preset& p, const juce::String& id)
     e.comment = p.text ("/meta/comment");
     e.formatVersion = (int) p.number ("/p/version");
     e.sound = hashOf (p.soundText());
+    // "en" looks like the on/off switch but isn't: factory presets have it off for synths that play.
     for (int s = 1; s <= 3; ++s)
         e.synths[(size_t) s - 1] = { p.text ("/meta/synth" + std::to_string (s) + "name"),
-                                     p.flag ("/p/part/t/" + std::to_string (s) + "/en") };
+                                     p.flag ("/p/part/t/" + std::to_string (s) + "/in/local/on") };
     e.added = juce::Time::getCurrentTime();
     return e;
 }
@@ -46,7 +49,7 @@ void findPresets (const juce::File& f, juce::Array<juce::File>& out)
         children.sort();
         for (const auto& c : children) findPresets (c, out);
     }
-    else if (f.hasFileExtension ("m1p")) out.add (f);
+    else if (f.hasFileExtension ("m1p;m1u")) out.add (f);
 }
 
 juce::String fileNameFor (const juce::String& name)
@@ -135,8 +138,23 @@ Library::Library (juce::File r) : root (std::move (r))
         const auto json = juce::JSON::parse (indexFile);
         if (auto* list = json["presets"].getArray())
         {
+            const bool outdated = (int) json["version"] < indexVersion;
             for (const auto& v : *list)
-                if (auto e = Entry::fromVar (v); e && presetFile (e->id).existsAsFile()) items.emplace (e->id, *e);
+            {
+                auto e = Entry::fromVar (v);
+                if (! e || ! presetFile (e->id).existsAsFile()) continue;
+                if (outdated)
+                    try
+                    {
+                        const auto fresh = makeEntry (preset (e->id), e->id);
+                        e->synths = fresh.synths;
+                        e->sound = fresh.sound;
+                    }
+                    catch (const Error&) {}
+                items.emplace (e->id, *e);
+            }
+            if (auto* sets = json["sets"].getArray()) for (const auto& v : *sets) performanceSets.push_back (PerformanceSet::fromVar (v));
+            indexSlots();
         }
         else
         {
@@ -196,23 +214,40 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
     for (const auto& p : paths) findPresets (juce::File (p), files);
 
     Import result;
-    result.found = files.size();
     auto seen = known;
-    for (int i = 0; i < files.size(); ++i)
+    const auto add = [&] (const std::string& bytes, const juce::String& source)
     {
-        if (progress && ! progress ((double) i / files.size())) { result.cancelled = true; break; }
+        ++result.found;
+        const auto id = hashOf (bytes);
+        if (seen.count (id) > 0) { ++result.alreadyHad; return id; }
+        auto entry = makeEntry (m1p::Preset::parse (bytes), id);
+        entry.source = source;
+        writeBytes (presetsDir.getChildFile (id + ".m1p"), bytes);
+        seen.insert (id);
+        result.added.push_back (entry);
+        return id;
+    };
+
+    for (int i = 0; i < files.size() && ! result.cancelled; ++i)
+    {
         const auto& f = files.getReference (i);
+        const auto advance = [&] (double within)
+        {
+            if (progress && ! progress ((i + within) / files.size())) result.cancelled = true;
+            return ! result.cancelled;
+        };
+        if (! advance (0.0)) break;
         try
         {
-            const auto bytes = readBytes (f);
-            const auto id = hashOf (bytes);
-            if (! seen.insert (id).second) { ++result.alreadyHad; continue; }
-            auto entry = makeEntry (m1p::Preset::parse (bytes), id);
-            entry.source = f.getFileName();
-            writeBytes (presetsDir.getChildFile (id + ".m1p"), bytes);
-            result.added.push_back (entry);
+            if (! f.hasFileExtension ("m1u")) { add (readBytes (f), f.getFileName()); continue; }
+            if (result.sets) throw Error ("Import one User Space at a time");
+            result.sets = readUserSpace (f, [&] (const juce::String& name, const std::string& bytes) -> juce::String
+            {
+                try { return add (bytes, f.getFileName()); }
+                catch (const std::exception& e) { result.failed.emplace_back (name, e.what()); return {}; }
+            }, advance);
         }
-        catch (const std::exception& e) { result.failed.emplace_back (f.getFileName(), e.what()); }
+        catch (const std::exception& e) { if (! result.cancelled) result.failed.emplace_back (f.getFileName(), e.what()); }
     }
     return result;
 }
@@ -220,7 +255,23 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
 void Library::commit (const Import& import)
 {
     for (const auto& e : import.added) items.emplace (e.id, e);
-    if (! import.added.empty()) save();
+    if (import.sets) { performanceSets = *import.sets; indexSlots(); }
+    if (import.sets || ! import.added.empty()) save();
+}
+
+void Library::indexSlots()
+{
+    slots.clear();
+    const auto inUse = std::count_if (performanceSets.begin(), performanceSets.end(), [] (auto& s) { return ! s.slots.empty(); });
+    for (const auto& set : performanceSets)
+        for (const auto& [index, slot] : set.slots)
+            slots[slot.id].add ((inUse > 1 ? juce::String (set.number) + ":" : juce::String()) + PerformanceSet::slotName (index));
+}
+
+juce::StringArray Library::slotsOf (const juce::String& id) const
+{
+    const auto it = slots.find (id);
+    return it == slots.end() ? juce::StringArray() : it->second;
 }
 
 void Library::annotate (const juce::String& id, bool favorite, const juce::String& tags, const juce::String& notes)
@@ -299,8 +350,11 @@ void Library::save() const
     for (const auto& [id, e] : items) list.add (e.toVar());
     auto* o = new juce::DynamicObject();
     const juce::var v (o);
-    o->setProperty ("version", 1);
+    o->setProperty ("version", indexVersion);
     o->setProperty ("presets", list);
+    juce::Array<juce::var> sets;
+    for (const auto& s : performanceSets) sets.add (s.toVar());
+    o->setProperty ("sets", sets);
     if (! root.getChildFile ("index.json").replaceWithText (juce::JSON::toString (v)))
         throw Error ("Could not save the library index");
 }

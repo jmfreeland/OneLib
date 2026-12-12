@@ -77,6 +77,88 @@ void RowList::paintListBoxItem (int i, juce::Graphics& g, int w, int h, bool)
 }
 
 //==============================================================================
+struct SetGrid::Pad : juce::Button
+{
+    Pad() : Button ({}) {}
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto b = getLocalBounds().toFloat().reduced (2.0f);
+        const bool empty = cell.name.isEmpty();
+        g.setColour (selected ? selectedRow : empty ? background : panel.brighter (over && cell.present ? 0.12f : 0.03f));
+        g.fillRoundedRectangle (b, 4.0f);
+        g.setColour (selected || hasKeyboardFocus (false) ? amber : line.withAlpha (empty ? 0.4f : 1.0f));
+        g.drawRoundedRectangle (b.reduced (0.5f), 4.0f, 1.0f);
+        if (empty) return;
+        const float alpha = cell.present && cell.matches ? 1.0f : 0.3f;
+        auto r = getLocalBounds().reduced (8, 6);
+        g.setColour (muted.withMultipliedAlpha (alpha));
+        g.setFont (font (11.0f));
+        g.drawText (cell.category, r.removeFromBottom (13), juce::Justification::centredLeft);
+        g.setColour (::text.withMultipliedAlpha (alpha));
+        g.setFont (font (12.5f, true));
+        g.drawFittedText (cell.name, r, juce::Justification::topLeft, juce::jmax (1, r.getHeight() / 14), 0.8f);
+    }
+    Cell cell;
+    bool selected = false;
+};
+
+SetGrid::SetGrid()
+{
+    for (int i = 0; i < PerformanceSet::numSlots; ++i)
+    {
+        auto pad = std::make_unique<Pad>();
+        pad->onClick = [this, p = pad.get()]
+        {
+            if (p->cell.present && onPick) onPick (p->cell.id, juce::ModifierKeys::currentModifiers.isCommandDown());
+        };
+        addAndMakeVisible (*pad);
+        pads.push_back (std::move (pad));
+    }
+}
+SetGrid::~SetGrid() = default;
+
+void SetGrid::setCells (std::vector<Cell> cells)
+{
+    for (size_t i = 0; i < pads.size(); ++i)
+    {
+        auto& p = *pads[i];
+        p.cell = i < cells.size() ? cells[i] : Cell();
+        const auto slot = PerformanceSet::slotName ((int) i);
+        p.setTitle (slot + " " + (p.cell.name.isEmpty() ? juce::String ("empty") : p.cell.name));
+        p.setTooltip (p.cell.name.isEmpty() ? juce::String()
+                      : slot + " " + p.cell.name + (p.cell.present ? "" : " (no longer in the library)"));
+        p.repaint();
+    }
+}
+
+void SetGrid::setSelected (const juce::StringArray& ids)
+{
+    for (auto& p : pads) { p->selected = p->cell.present && ids.contains (p->cell.id); p->repaint(); }
+}
+
+juce::Rectangle<int> SetGrid::cellBounds (int i) const
+{
+    const auto area = getLocalBounds().withTrimmedLeft (26).withTrimmedTop (22).withTrimmedRight (6).withTrimmedBottom (6);
+    const int col = i % 8, row = i / 8;
+    const int x0 = area.getWidth() * col / 8, x1 = area.getWidth() * (col + 1) / 8;
+    const int y0 = area.getHeight() * row / 8, y1 = area.getHeight() * (row + 1) / 8;
+    return { area.getX() + x0, area.getY() + y0, x1 - x0, y1 - y0 };
+}
+
+void SetGrid::resized() { for (int i = 0; i < (int) pads.size(); ++i) pads[(size_t) i]->setBounds (cellBounds (i)); }
+
+void SetGrid::paint (juce::Graphics& g)
+{
+    g.setFont (font (13.0f, true));
+    g.setColour (muted);
+    for (int i = 0; i < 8; ++i)
+    {
+        g.drawText (juce::String (i + 1), cellBounds (i).withY (2).withHeight (20), juce::Justification::centred);
+        g.drawText (juce::String::charToString ((juce::juce_wchar) ('A' + i)), cellBounds (i * 8).withX (4).withWidth (20), juce::Justification::centred);
+    }
+}
+
+//==============================================================================
 // Reads presets on a worker thread so a slow USB stick doesn't freeze the window.
 class MainComponent::Importer : public juce::ThreadWithProgressWindow
 {
@@ -142,7 +224,7 @@ MainComponent::MainComponent (Library& l) : library (l)
 
     for (auto* c : std::initializer_list<juce::Component*> { &search, &category, &mood, &favorites, &duplicates, &importBtn, &exportBtn,
              &removeBtn, &table, &hint, &title, &subtitle, &status, &editBtn, &saveBtn, &cancelBtn, &tagsLabel, &notesLabel, &tags, &notes,
-             &rows, &editor })
+             &rows, &editor, &view, &count, &grid })
         addAndMakeVisible (c);
 
     search.setTextToShowWhenEmpty ("Search names, tags, notes and synths", muted);
@@ -154,6 +236,10 @@ MainComponent::MainComponent (Library& l) : library (l)
     category.setTitle ("Category");
     mood.setTitle ("Mood");
     category.onChange = mood.onChange = favorites.onClick = duplicates.onClick = [this] { refilter(); };
+    view.setTitle ("View");
+    view.setTooltip ("Show all presets, or the slots of a Performance Set");
+    view.onChange = [this] { showSet (view.getSelectedId() - 2); };
+    grid.onPick = [this] (const juce::String& id, bool add) { pick (id, add); };
     duplicates.setTooltip ("Show presets with the same sound under different names");
     importBtn.onClick = [this] { chooseImport(); };
     exportBtn.onClick = [this] { chooseExport(); };
@@ -171,11 +257,12 @@ MainComponent::MainComponent (Library& l) : library (l)
     using H = juce::TableHeaderComponent;
     const int flags = H::visible | H::resizable | H::sortable;
     header.addColumn ("", colFavorite, 30, 30, 30, H::visible | H::sortable);
-    header.addColumn ("Name", colName, 230, 100, -1, flags);
+    header.addColumn ("Name", colName, 205, 100, -1, flags);
     header.addColumn ("Category", colCategory, 95, 50, -1, flags);
     header.addColumn ("Mood", colMood, 95, 50, -1, flags);
-    header.addColumn ("Synths", colSynths, 190, 60, -1, flags);
-    header.addColumn ("Tags", colTags, 110, 50, -1, flags);
+    header.addColumn ("Synths", colSynths, 160, 60, -1, flags);
+    header.addColumn ("Tags", colTags, 80, 50, -1, flags);
+    header.addColumn ("Slot", colSlot, 60, 40, -1, flags);
     header.setSortColumnId (colName, true);
     header.setStretchToFitActive (true);
     table.setMultipleSelectionEnabled (true);
@@ -187,7 +274,7 @@ MainComponent::MainComponent (Library& l) : library (l)
     hint.setInterceptsMouseClicks (false, false);
     title.setFont (font (21.0f, true));
     title.setMinimumHorizontalScale (0.6f);
-    for (auto* m : { &subtitle, &tagsLabel, &notesLabel, &status }) { m->setFont (font (13.0f)); m->setColour (juce::Label::textColourId, muted); }
+    for (auto* m : { &count, &subtitle, &tagsLabel, &notesLabel, &status }) { m->setFont (font (13.0f)); m->setColour (juce::Label::textColourId, muted); }
     subtitle.setJustificationType (juce::Justification::topLeft);
     tags.setJustification (juce::Justification::centredLeft);
     notes.setMultiLine (true);
@@ -241,11 +328,18 @@ void MainComponent::refreshFilters()
     };
     fill (category, "All categories", &Entry::category);
     fill (mood, "All moods", &Entry::mood);
+
+    view.clear (juce::dontSendNotification);
+    view.addItem ("All presets", 1);
+    int id = 2;
+    for (const auto& s : library.sets()) view.addItem ("Set " + juce::String (s.number) + ": " + s.name, id++);
+    if (shownSet >= (int) library.sets().size()) shownSet = -1;
+    view.setSelectedId (shownSet + 2, juce::dontSendNotification);
 }
 
 void MainComponent::refilter()
 {
-    const auto keep = selectedIds();
+    const auto keep = tableIds();
     const auto words = juce::StringArray::fromTokens (search.getText(), true);
     std::map<juce::String, int> counts;
     if (duplicates.getToggleState()) for (const auto& [id, e] : library.entries()) ++counts[e.sound];
@@ -258,7 +352,7 @@ void MainComponent::refilter()
         if (favorites.getToggleState() && ! e.favorite) continue;
         if (duplicates.getToggleState() && counts[e.sound] < 2) continue;
         const auto all = juce::StringArray { e.name, e.category, e.mood, e.group, e.comment, e.notes, e.tags.joinIntoString (" "),
-                                             e.synthNames() }.joinIntoString ("\n");
+                                             e.synthNames(), library.slotsOf (e.id).joinIntoString (" ") }.joinIntoString ("\n");
         if (std::all_of (words.begin(), words.end(), [&] (const juce::String& w) { return w.trim().isEmpty() || all.containsIgnoreCase (w); }))
             found.push_back (&e);
     }
@@ -272,6 +366,12 @@ void MainComponent::refilter()
             case colMood:     return a.mood.compareIgnoreCase (b.mood);
             case colSynths:   return a.synthNames().compareIgnoreCase (b.synthNames());
             case colTags:     return a.tags.joinIntoString (",").compareIgnoreCase (b.tags.joinIntoString (","));
+            case colSlot:
+            {
+                const auto x = library.slotsOf (a.id), y = library.slotsOf (b.id);
+                if (x.isEmpty() != y.isEmpty()) return x.isEmpty() ? 1 : -1;       // unassigned presets last
+                return x.joinIntoString (",").compareNatural (y.joinIntoString (","));
+            }
             default:          return 0;
         }
     };
@@ -291,12 +391,53 @@ void MainComponent::refilter()
     table.repaint();
 
     hint.setText (library.entries().empty()
-                      ? "Your library is empty.\n\nOn the Moog One, export your presets to a USB stick.\nThen drop the stick's folder here, or choose Import."
+                      ? "Your library is empty.\n\nOn the Moog One, export All Data (User Space) to a USB stick.\nThen drop the file here, or choose Import."
                       : "No presets match.", juce::dontSendNotification);
-    hint.setVisible (visible.empty());
+    const int total = (int) library.entries().size(), shown = (int) visible.size();
+    count.setText (total == shown ? plural (total, "preset") : juce::String (shown) + " of " + plural (total, "preset"), juce::dontSendNotification);
+    updateGrid();
 }
 
-juce::StringArray MainComponent::selectedIds() const
+void MainComponent::updateGrid()
+{
+    const bool showing = juce::isPositiveAndBelow (shownSet, (int) library.sets().size());
+    grid.setVisible (showing);
+    table.setVisible (! showing);
+    hint.setVisible (! showing && visible.empty());
+    if (! showing) return;
+
+    const std::set<juce::String> matching (visible.begin(), visible.end());
+    std::vector<SetGrid::Cell> cells ((size_t) PerformanceSet::numSlots);
+    for (const auto& [index, slot] : library.sets()[(size_t) shownSet].slots)
+    {
+        const auto* e = library.find (slot.id);
+        cells[(size_t) index] = { slot.id, slot.name, e ? e->category : juce::String(), e != nullptr, matching.count (slot.id) > 0 };
+    }
+    grid.setCells (std::move (cells));
+    grid.setSelected (gridSelection);
+}
+
+void MainComponent::showSet (int index)
+{
+    shownSet = juce::isPositiveAndBelow (index, (int) library.sets().size()) ? index : -1;
+    view.setSelectedId (shownSet + 2, juce::dontSendNotification);
+    gridSelection.clear();
+    updateGrid();
+    selectionChanged();
+}
+
+void MainComponent::pick (const juce::String& id, bool addToSelection)
+{
+    if (! addToSelection) gridSelection = { id };
+    else if (gridSelection.contains (id)) gridSelection.removeString (id);
+    else gridSelection.add (id);
+    grid.setSelected (gridSelection);
+    selectionChanged();
+}
+
+juce::StringArray MainComponent::selectedIds() const { return shownSet >= 0 ? gridSelection : tableIds(); }
+
+juce::StringArray MainComponent::tableIds() const
 {
     juce::StringArray ids;
     const auto set = table.getSelectedRows();
@@ -311,18 +452,21 @@ void MainComponent::selectIds (const juce::StringArray& ids)
     for (int i = 0; i < (int) visible.size(); ++i) if (ids.contains (visible[(size_t) i])) set.addRange ({ i, i + 1 });
     table.setSelectedRows (set, juce::dontSendNotification);
     if (! set.isEmpty()) table.scrollToEnsureRowIsOnscreen (set[0]);
-    if (selectedIds() != ids) selectedRowsChanged (0);       // something selected was filtered out
+    if (tableIds() != ids) selectedRowsChanged (0);       // something selected was filtered out
 }
 
 void MainComponent::select (const juce::StringArray& names)
 {
     juce::StringArray ids;
     for (const auto& id : visible) if (names.contains (library.find (id)->name)) ids.add (id);
-    selectIds (ids);
+    if (shownSet >= 0) { gridSelection = ids; grid.setSelected (ids); }
+    else selectIds (ids);
     showSelection();
 }
 
-void MainComponent::selectedRowsChanged (int)
+void MainComponent::selectedRowsChanged (int) { if (shownSet < 0) selectionChanged(); }
+
+void MainComponent::selectionChanged()
 {
     if (mode == Mode::edit)                                  // don't lose an edit to a stray click
     {
@@ -377,7 +521,8 @@ void MainComponent::showSelection()
             juce::StringArray about { e.category, e.mood, e.group };
             about.removeEmptyStrings();
             juce::StringArray lines { about.joinIntoString (", ") };
-            lines.add (e.comment);
+            lines.add (e.comment.trim().replaceCharacters ("\r\n", "  "));
+            if (const auto where = library.slotsOf (e.id); ! where.isEmpty()) lines.add ("On the One at " + where.joinIntoString (", "));
             if (const auto same = library.duplicatesOf (e); ! same.isEmpty()) lines.add ("Same sound as " + same.joinIntoString (", "));
             lines.removeEmptyStrings();
             subtitle.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
@@ -460,7 +605,7 @@ void MainComponent::beginEdit()
         juce::Array<juce::PropertyComponent*> labels;
         for (const auto& [label, key, value] : std::initializer_list<std::tuple<const char*, const char*, juce::String>> {
                  { "Name", "name", e->name }, { "Category", "category", e->category }, { "Mood", "mood", e->mood },
-                 { "Group", "group", e->group }, { "Comment", "comment", e->comment } })
+                 { "Group", "group", e->group }, { "Comment", "comment", e->comment.trim() } })
             add (labels, new EditField (label, value, key));
         editor.addSection ("Preset", labels);
 
@@ -500,6 +645,7 @@ void MainComponent::saveEdit()
         }
         const auto id = library.saveCopy (shownId, meta, values);
         setMode (Mode::empty);
+        showSet (-1);
         refreshFilters();
         if (! search.isEmpty() || category.getSelectedId() > 1 || mood.getSelectedId() > 1 || favorites.getToggleState() || duplicates.getToggleState())
         {
@@ -535,8 +681,9 @@ void MainComponent::finishImport()
         library.commit (r);
         refreshFilters();
         refilter();
-        if (r.found == 0) { say ("No Moog One presets (.m1p files) found there", true); return; }
+        if (r.found == 0 && r.failed.empty()) { say ("No Moog One presets or User Spaces (.m1p or .m1u files) found there", true); return; }
         auto m = "Added " + plural ((int) r.added.size(), "preset") + ", already had " + juce::String (r.alreadyHad);
+        if (r.sets) m << ", read " << plural ((int) r.sets->size(), "performance set");
         if (r.cancelled) m << ". Stopped early";
         if (! r.failed.empty())
             m << ". " << plural ((int) r.failed.size(), "file") << " could not be read, first: " << r.failed[0].first << " (" << r.failed[0].second << ")";
@@ -546,7 +693,7 @@ void MainComponent::finishImport()
 
 void MainComponent::chooseImport()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Choose a USB stick, folder or presets", juce::File ("/Volumes"), "*.m1p");
+    chooser = std::make_unique<juce::FileChooser> ("Choose a USB stick, folder or presets", juce::File ("/Volumes"), "*.m1p;*.m1u");
     using F = juce::FileBrowserComponent;
     chooser->launchAsync (F::openMode | F::canSelectFiles | F::canSelectDirectories | F::canSelectMultipleItems,
                           [this] (const juce::FileChooser& c)
@@ -589,6 +736,7 @@ void MainComponent::removeSelected()
                 for (const auto& id : ids) library.remove (id);
                 say ("Removed " + plural (ids.size(), "preset"));
             });
+            gridSelection.clear();
             refreshFilters();
             refilter();
             showSelection();
@@ -618,7 +766,8 @@ void MainComponent::paintCell (juce::Graphics& g, int row, int column, int w, in
     }
     const auto s = column == colName ? (e->name.isEmpty() ? juce::String ("(unnamed)") : e->name)
                  : column == colCategory ? e->category : column == colMood ? e->mood
-                 : column == colSynths ? e->synthNames() : e->tags.joinIntoString (", ");
+                 : column == colSynths ? e->synthNames()
+                 : column == colSlot ? library.slotsOf (e->id).joinIntoString (", ") : e->tags.joinIntoString (", ");
     g.setFont (font (14.0f, column == colName));
     g.setColour (column == colName ? text : muted);
     g.drawText (s, 6, 0, w - 10, h, juce::Justification::centredLeft);
@@ -653,6 +802,15 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawHorizontalLine (getHeight() - 28, 0.0f, (float) getWidth());
 }
 
+int MainComponent::subtitleHeight (int width) const
+{
+    juce::AttributedString a;
+    a.append (subtitle.getText(), subtitle.getFont());
+    juce::TextLayout layout;
+    layout.createLayout (a, (float) width - 12.0f);
+    return juce::jlimit (25, 110, (int) std::ceil (layout.getHeight()) + 10);
+}
+
 void MainComponent::resized()
 {
     auto b = getLocalBounds();
@@ -674,7 +832,11 @@ void MainComponent::resized()
     search.setBounds (bar);
 
     auto d = b.removeFromRight (juce::jmax (360, getWidth() * 36 / 100)).reduced (16, 12);
+    auto strip = b.removeFromTop (40).reduced (8, 6);
+    view.setBounds (strip.removeFromLeft (220));
+    count.setBounds (strip.withTrimmedLeft (8));
     table.setBounds (b);
+    grid.setBounds (b);
     hint.setBounds (b.withTrimmedTop (30));
     auto top = d.removeFromTop (30);
     if (mode == Mode::view) { editBtn.setBounds (top.removeFromRight (104)); top.removeFromRight (8); }
@@ -686,7 +848,7 @@ void MainComponent::resized()
         top.removeFromRight (8);
     }
     title.setBounds (top);
-    subtitle.setBounds (d.removeFromTop (juce::jlimit (1, 4, juce::StringArray::fromLines (subtitle.getText()).size()) * 17 + 8));
+    subtitle.setBounds (d.removeFromTop (subtitleHeight (d.getWidth())));
     if (mode == Mode::view)
     {
         tagsLabel.setBounds (d.removeFromTop (20));

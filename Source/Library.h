@@ -4,6 +4,7 @@
 // Edits always become a new preset. Set ONELIB_LIBRARY_ROOT to use a different folder.
 #pragma once
 #include "Params.h"
+#include "UserSpace.h"
 #include <atomic>
 #include <map>
 
@@ -33,6 +34,7 @@ public:
         int found = 0, alreadyHad = 0;
         std::vector<Entry> added;
         std::vector<std::pair<juce::String, juce::String>> failed;   // file, reason
+        std::optional<std::vector<PerformanceSet>> sets;             // present if a User Space was read
         bool cancelled = false;
     };
 
@@ -44,6 +46,8 @@ public:
     m1p::Preset preset (const juce::String& id) const;               // throws Error
     juce::File presetFile (const juce::String& id) const { return presetsDir().getChildFile (id + ".m1p"); }
     juce::StringArray duplicatesOf (const Entry&) const;             // names
+    const std::vector<PerformanceSet>& sets() const { return performanceSets; }   // from the latest User Space
+    juce::StringArray slotsOf (const juce::String& id) const;        // "A1", or "2:A1" if several sets are in use
     juce::String warning() const { return startupWarning; }
 
     // Import in two steps: prepare only adds preset files, so it can run on a worker thread;
@@ -65,8 +69,11 @@ public:
 
 private:
     void save() const;
+    void indexSlots();
 
     juce::File root;
     std::map<juce::String, Entry> items;
+    std::vector<PerformanceSet> performanceSets;
+    std::map<juce::String, juce::StringArray> slots;
     juce::String startupWarning;
 };

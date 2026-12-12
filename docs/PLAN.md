@@ -22,17 +22,18 @@ Built as a native JUCE app, like LARP 300. The window is a plain component, so a
 - [x] Edit a copy: name, category, mood, group, comment, mixer, filters, level, pan
 - [x] Export to a folder
 - [x] Standalone macOS app
+- [x] Import a whole User Space (`.m1u`), tested with a real export of 395 presets
+- [x] Show Performance Sets as a grid of banks and slots
 - [ ] **Hardware test** (below)
-- [ ] Import a full real export and fix whatever it turns up
 
 ### Hardware test
 
 Everything after this depends on the result.
 
-1. Export all presets and one complete User Space from the One. Note the firmware version.
-2. Import the presets into OneLib.
+1. Export All Data (User Space) from the One.
+2. Import it into OneLib.
 3. Choose a simple bright preset that uses the ladder filter, then Edit a copy. Name it `ONELIB TEST` and set the ladder cutoff to about 300 Hz.
-4. Export it to the stick, in the same folder the One used for its own presets.
+4. Export it to the top folder of the stick, where the One puts its own presets.
 5. Import it on the One and compare it with the original.
 
 Pass: it loads, shows the new name and sounds darker. Then export it again from the One and compare that file with ours, to see what the One rewrites.
@@ -42,7 +43,8 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - Presets grouped into sets for export
 - Swap or copy a synth layer between presets
 - Batch tagging and renaming
-- Performance Sets, sequences and User Spaces, once sample files are available
+- Build and reorder Performance Sets. The format of a Performance Set export is still unknown; writing a whole User Space is possible but riskier, because it replaces everything on the One
+- Browse the effects presets stored in a User Space
 
 ## Phase 3: Live editor
 
@@ -59,7 +61,7 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 ## Open questions
 
 - Does the One accept edited files, and does it check anything we can't see?
-- What has changed in the format and NRPN list since the files and manual we have?
+- What has changed in the NRPN list since the 2019 manual?
 - Which value wins when a parameter and its `knobs/` copy disagree?
-- How are quotes and accented characters stored in names?
-- What folder layout does the USB stick need for import?
+- How are accented characters stored in names?
+- How do bank and program numbers map to Performance Set slots?

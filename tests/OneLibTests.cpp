@@ -2,6 +2,7 @@
 // Optionally pass real .m1p files to check that each one survives a round trip byte for byte.
 #include "../Source/Library.h"
 #include <iostream>
+#include <sqlite3.h>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (! (x)) { ++failures; std::cout << "FAIL line " << __LINE__ << ": " #x "\n"; } } while (false)
@@ -14,8 +15,8 @@ static std::string sample (const std::string& name, const std::string& cut = "13
 {
     return "/meta/name \"" + name + "\"\n/meta/comment \"\"\n/meta/category \"BASS\"\n/meta/mood \"\"\n/meta/group \"\"\n"
            "/meta/synth1name \"INIT\"\n/meta/synth2name \"INIT\"\n/meta/synth3name \"INIT\"\n/p/version 14\n"
-           "/p/part/t/1/en true\n/p/part/t/1/a/chord/ofs null\n/p/part/t/1/p/fm/route [3, 1]\n"
-           + cutoff + " " + cut + "\n/p/part/t/1/p/o1/oct 0\n/p/part/t/1/p/o1/fo 0.0 #raw\n/p/part/t/2/en false\n/p/part/t/3/en false\n";
+           "/p/part/t/1/en false\n/p/part/t/1/in/local/on true\n/p/part/t/1/a/chord/ofs null\n/p/part/t/1/p/fm/route [3, 1]\n"
+           + cutoff + " " + cut + "\n/p/part/t/1/p/o1/oct 0\n/p/part/t/1/p/o1/fo 0.0 #raw\n/p/part/t/2/en true\n/p/part/t/2/in/local/on false\n/p/part/t/3/en true\n";
 }
 
 static std::string replaced (std::string s, const std::string& a, const std::string& b) { return s.replace (s.find (a), a.size(), b); }
@@ -49,6 +50,11 @@ int main (int argc, char** argv)
     CHECK (m1p::display (std::string ("\"F\""), m1p::Unit::wave) == "Saw");
     CHECK (std::abs (m1p::hzToPitch (m1p::pitchToHz (74.17)) - 74.17) < 1e-9);
 
+    // Newer firmware writes 20 decimals; edits follow suit
+    auto v2 = Preset::parse (sample ("A", "86.47837066650390625000"));
+    v2.setNumber (cutoff, 60);
+    CHECK (v2.raw (cutoff) == "60.00000000000000000000");
+
     // Library
     const auto temp = juce::File::createTempFile ("onelib");
     const auto source = temp.getChildFile ("stick"), root = temp.getChildFile ("lib"), out = temp.getChildFile ("out");
@@ -68,6 +74,7 @@ int main (int argc, char** argv)
         const auto second = import();
         CHECK (second.added.empty() && second.alreadyHad == 2);
         for (const auto& [id, e] : lib.entries()) if (e.name == "A") a = id;
+        CHECK (lib.find (a)->synths[0].enabled && ! lib.find (a)->synths[1].enabled && ! lib.find (a)->synths[2].enabled);
         CHECK (lib.duplicatesOf (*lib.find (a)) == juce::StringArray ("B"));
         lib.annotate (a, true, "Live, live ,,Pads", "for the encore");
 
@@ -94,6 +101,41 @@ int main (int argc, char** argv)
         Library lib (root);
         CHECK (lib.entries().size() == 2 && lib.warning().isNotEmpty());
         CHECK (root.getChildFile ("index damaged.json").existsAsFile());
+    }
+    // User Space: a small database with the One's tables
+    {
+        const auto file = temp.getChildFile ("MY ONE #1 .m1u");
+        const auto all = sample ("X");
+        const auto data = all.substr (all.find ("/p/version"));
+        sqlite3* db = nullptr;
+        sqlite3_open (file.getFullPathName().toRawUTF8(), &db);
+        const std::string sql =
+            "CREATE TABLE presets (id INTEGER PRIMARY KEY, name TEXT, comment TEXT, synth1Name TEXT, synth2Name TEXT, synth3Name TEXT, data TEXT);"
+            "CREATE TABLE tags (id INTEGER PRIMARY KEY, type TEXT, name TEXT); CREATE TABLE preset_tags (presetId INTEGER, tagId INTEGER);"
+            "CREATE TABLE sets (setNumber INTEGER, bankNumber INTEGER, presetNumber INTEGER, presetId INTEGER);"
+            "CREATE TABLE set_descriptions (setNumber INTEGER, ordinal INTEGER, name TEXT, comment TEXT);"
+            "INSERT INTO presets VALUES (7, 'PAD', 'Say \"hi\"' || char(10), 'INIT', 'INIT', 'INIT', '" + data + "'), (9, 'BAD', '', '', '', '', 'junk');"
+            "INSERT INTO tags VALUES (1, 'category', 'KEYS'), (2, 'mood', 'DARK'); INSERT INTO preset_tags VALUES (7, 1), (7, 2);"
+            "INSERT INTO set_descriptions VALUES (1, 1, 'LIVE', ''); INSERT INTO sets VALUES (1, 1, 1, 7), (1, 8, 8, 7), (1, 9, 1, 7), (1, 2, 1, 99);";
+        CHECK (sqlite3_exec (db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close (db);
+        const auto lib2 = temp.getChildFile ("lib2");
+        {
+            Library lib (lib2);
+            const auto read = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, lib.ids());
+            CHECK (read.added.size() == 1 && read.failed.size() == 1 && read.sets && read.sets->size() == 1);
+            lib.commit (read);
+        }
+        Library lib (lib2);
+        CHECK (lib.entries().size() == 1 && lib.sets().size() == 1 && lib.sets()[0].slots.size() == 2);
+        const auto& e = lib.entries().begin()->second;
+        CHECK (e.name == "PAD" && e.category == "KEYS" && e.mood == "DARK" && e.comment == "Say \"hi\"\n");
+        CHECK (lib.slotsOf (e.id) == juce::StringArray ("A1", "H8"));
+        auto stopped = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, {}, [] (double p) { return p <= 0.0; });
+        CHECK (stopped.cancelled && ! stopped.sets);
+        const auto junk = temp.getChildFile ("junk.m1u");
+        junk.replaceWithText ("not a database");
+        CHECK (Library::prepareImport (lib.presetsDir(), { junk.getFullPathName() }, {}).failed.size() == 1);
     }
     temp.deleteRecursively();
 

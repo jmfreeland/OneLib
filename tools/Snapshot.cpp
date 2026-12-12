@@ -1,5 +1,5 @@
 // Renders the OneLib window offscreen to a PNG (for visual checks).
-//   OneLibSnapshot out.png <library folder> [--edit] [preset name] [second preset name]
+//   OneLibSnapshot out.png <library folder> [--edit] [--set] [preset name] [second preset name]
 #include "../Source/MainComponent.h"
 
 int main (int argc, char** argv)
@@ -9,10 +9,13 @@ int main (int argc, char** argv)
     juce::StringArray names (argv + 3, argc - 3);
     const bool edit = names.contains ("--edit");
     names.removeString ("--edit");
+    const bool set = names.contains ("--set");           // first Performance Set
+    names.removeString ("--set");
 
     const auto cwd = juce::File::getCurrentWorkingDirectory();
     Library library (cwd.getChildFile (argv[2]));
     MainComponent window (library);
+    if (set) window.showSet (0);
     if (! names.isEmpty()) window.select (names);
     if (edit) window.beginEdit();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
