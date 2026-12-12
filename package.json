@@ -1,0 +1,13 @@
+{
+  "name": "onelib",
+  "version": "0.1.0",
+  "description": "Librarian (and eventually editor) for the Moog One",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "import": "node src/cli.js import",
+    "test": "node --test"
+  }
+}
