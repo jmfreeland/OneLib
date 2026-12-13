@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OneLib VERSION 0.4.0 LANGUAGES C CXX OBJCXX)
+project(OneLib VERSION 0.5.0 LANGUAGES C CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
 add_subdirectory(external/JUCE)
 
-set(ONELIB_CORE Source/M1p.cpp Source/Params.cpp Source/Library.cpp Source/UserSpace.cpp)
+set(ONELIB_CORE Source/M1p.cpp Source/Params.cpp Source/Library.cpp Source/UserSpace.cpp Source/SetPlan.cpp)
 find_package(SQLite3 REQUIRED)   # part of macOS
 set(ONELIB_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 set(ONELIB_FLAGS SQLite::SQLite3 juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

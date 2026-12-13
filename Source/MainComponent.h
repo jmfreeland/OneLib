@@ -30,7 +30,7 @@ private:
 };
 
 // One Performance Set: banks A-H down, presets 1-8 across.
-class SetGrid : public juce::Component
+class SetGrid : public juce::Component, public juce::DragAndDropContainer
 {
 public:
     struct Cell { juce::String id, name, category; bool present = false, matches = true, favorite = false; };
@@ -39,6 +39,9 @@ public:
     void setCells (std::vector<Cell>);                   // 64, A1 first
     void setSelected (const juce::StringArray& ids);
     std::function<void (int slot, bool addToSelection)> onPick;
+    std::function<void (int from, int to)> onMove;       // dragged onto another slot
+    std::function<void (int slot)> onMenu;               // right-click
+    bool editable = false;                               // allows onMove and onMenu
     bool keyPressed (const juce::KeyPress&) override;    // arrows step through the matching presets
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -62,7 +65,11 @@ public:
     void commitNotes();                                  // saves edited tags and notes, if any
     void select (const juce::StringArray& names);        // used by the snapshot tool
     void beginEdit();
-    void showSet (int index);                            // -1 for all presets
+    void showSet (int index);                            // -1 for all presets, planBase and up for planned sets
+    static constexpr int planBase = 1000;
+    void makePlan();                                     // or starts it over
+    void movePlanned (int from, int to);                 // swaps two slots of the planned set on show
+    void sendToPlanned (int slot, int set);              // to the first free slot of another planned set, or -1 to take it out
     void saveEdit();
 
     void paint (juce::Graphics&) override;
@@ -95,6 +102,10 @@ private:
     void clearFilters();
     void updateGrid();
     void pick (int slot, bool addToSelection);
+    const PerformanceSet* shown() const;                 // the set on show, or null
+    bool showingPlan() const { return shownSet >= planBase; }
+    void viewChosen();
+    void planMenu (int slot);
     int liveSet() const;                                 // the set assumed to be loaded on the One, or -1
     void audition (int slot = -1);                       // calls up the selected preset, at this slot if given
     void refreshPorts();
@@ -122,7 +133,7 @@ private:
     juce::ComboBox category, mood, view;
     juce::Label count;
     SetGrid grid;
-    int shownSet = -1;                                   // index into library.sets()
+    int shownSet = -1;                                   // index into library.sets(), or planBase + index into library.plan()
     int lastSet = -1;
     juce::StringArray gridSelection;
     MidiOut midi;

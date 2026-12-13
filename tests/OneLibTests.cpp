@@ -1,6 +1,7 @@
 // Offline tests. Uses a made-up preset in the One's format, so no real preset has to be committed.
 // Optionally pass real .m1p files to check that each one survives a round trip byte for byte.
 #include "../Source/Library.h"
+#include "../Source/SetPlan.h"
 #include <iostream>
 #include <sqlite3.h>
 
@@ -136,6 +137,47 @@ int main (int argc, char** argv)
         const auto junk = temp.getChildFile ("junk.m1u");
         junk.replaceWithText ("not a database");
         CHECK (Library::prepareImport (lib.presetsDir(), { junk.getFullPathName() }, {}).failed.size() == 1);
+    }
+    // New sets by sound
+    {
+        std::map<juce::String, Entry> all;
+        const auto add = [&] (const juce::String& name, const juce::String& category, const juce::String& mood, bool favorite = false)
+        {
+            Entry e;
+            e.id = "id" + juce::String (all.size()).paddedLeft ('0', 4);
+            e.name = name; e.category = category; e.mood = mood; e.favorite = favorite;
+            all[e.id] = e;
+            return e.id;
+        };
+        for (int i = 0; i < 70; ++i) add ("PAD " + juce::String (i), "PAD", i % 2 ? "DARK" : "BRIGHT");
+        const auto razor = add ("RAZOR LEAD", "MODERN", "");
+        const auto star = add ("FRETFUL BASS", "CLASSIC", "", true);
+        add ("INIT", "", "");
+        add ("FLUTE", "WINDS", "");
+        add ("HORN", "BRASS", "");
+        auto plan = setplan::build (all);
+        const auto named = [&] (const juce::String& n) -> PerformanceSet&
+        { return *std::find_if (plan.begin(), plan.end(), [&] (auto& s) { return s.name == n; }); };
+        int total = 0;
+        for (size_t i = 0; i < plan.size(); ++i) { CHECK (plan[i].number == (int) i + 1); total += (int) plan[i].slots.size(); }
+        CHECK (total == 74 + 1);                             // all but INIT, plus one favorite
+        CHECK (named ("PADS").slots.size() == 64 && named ("PADS 2").slots.size() == 6);
+        CHECK (named ("PADS").slots[0].name == "PAD 0" && named ("PADS 2").slots[5].name == "PAD 69");
+        CHECK (named ("LEADS").slots[0].id == razor && named ("BASSES").slots[0].id == star);
+        CHECK (named ("BRASS + WINDS").slots[0].name == "HORN" && named ("BRASS + WINDS").slots[8].name == "FLUTE");
+        CHECK (named (setplan::favoritesName).slots[0].id == star);
+        CHECK (setplan::missing (plan, all).empty());
+        const auto extra = add ("BOUGHT", "LEADS", "", true);
+        const auto more = setplan::missing (plan, all);
+        CHECK (more.size() == 1 && more[0].slots.at (0).id == extra && more[0].number == plan.back().number + 1);
+        all[star].favorite = false;
+        setplan::updateFavorites (plan, all);
+        CHECK (named (setplan::favoritesName).slots.size() == 1 && named (setplan::favoritesName).slots[0].id == extra);
+
+        const auto root = temp.getChildFile ("plan");
+        { Library lib (root); lib.setPlan (plan); }
+        Library lib (root);
+        CHECK (lib.plan().size() == plan.size() && lib.plan()[0].name == "PADS" && lib.plan()[0].slots.size() == 64);
     }
     temp.deleteRecursively();
 

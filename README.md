@@ -4,7 +4,7 @@ A macOS librarian for the Moog One, with a live editor planned.
 
 The Moog One exchanges data by USB stick. OneLib reads its exports, either a whole User Space (`.m1u`) or single presets (`.m1p`), so you can search, tag and compare presets, see your Performance Sets, and edit copies to export back to a stick.
 
-**Status:** early. Reading, editing and exporting files works. Loading an edited file back into a Moog One has **not been tested yet**, and neither has calling up presets over MIDI on a real One.
+**Status:** early. Reading, editing and exporting files works. Loading an edited file back into a Moog One has **not been tested yet**. Calling up presets over MIDI works on a real One.
 
 ## Build
 
@@ -34,6 +34,14 @@ The app is in `build/OneLib_artefacts/Release/`. `tools/package.sh` builds it, r
 
 The One is sent a Program Change from 0 to 63 for slots A1 to H8 of the set it has loaded. Presets that aren't in that set can't be called up this way. Edits you haven't saved on the One are lost when the preset changes.
 
+### Plan new Performance Sets
+
+Choose Make new sets by sound in the menu above the list. OneLib sorts the library into sets such as Pads, Basses and Leads, using the One's categories and, where those don't say, the preset's name. Similar moods sit next to each other. The last set follows your favorites.
+
+Drag a preset to another slot to swap them, or right-click it to move it to another set. The menu also offers to add presets that aren't in a new set yet, such as a pack you just imported.
+
+These sets exist only in OneLib. Writing them for the One is not built yet.
+
 ### Add preset packs
 
 Drop the pack's folder on the window (unzip it first). The new presets are selected when it finishes, so Export writes just those to a stick for the One.
@@ -52,6 +60,6 @@ Shortcuts: Cmd+F search, Cmd+I import, Cmd+E edit a copy, Cmd+S save the copy.
     cmake --build build --config Release --target OneLibTests OneLibSnapshot
     ctest --test-dir build -C Release
     build/OneLibTests_artefacts/Release/OneLibTests path/to/*.m1p      # also check real presets
-    build/OneLibSnapshot_artefacts/Release/OneLibSnapshot out.png <library folder> [--edit] [--set] [preset] [preset]
+    build/OneLibSnapshot_artefacts/Release/OneLibSnapshot out.png <library folder> [--edit] [--set | --plan] [preset] [preset]
 
 See [docs/PLAN.md](docs/PLAN.md) for the roadmap and [docs/FORMAT.md](docs/FORMAT.md) for the file format.

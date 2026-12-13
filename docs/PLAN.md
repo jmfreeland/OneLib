@@ -24,8 +24,7 @@ Built as a native JUCE app, like LARP 300. The window is a plain component, so a
 - [x] Standalone macOS app
 - [x] Import a whole User Space (`.m1u`), tested with a real export of 395 presets
 - [x] Show Performance Sets as a grid of banks and slots
-- [x] Call up Performance Set slots over MIDI, tested with a virtual MIDI port
-- [ ] Confirm on the One that Program Change 0-63 is A1 to H8
+- [x] Call up Performance Set slots over MIDI, confirmed on a Moog One
 - [ ] **Hardware test** (below)
 
 ### Hardware test
@@ -45,7 +44,8 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - Presets grouped into sets for export
 - Swap or copy a synth layer between presets
 - Batch tagging and renaming
-- Build and reorder Performance Sets. The format of a Performance Set export is still unknown; writing a whole User Space is possible but riskier, because it replaces everything on the One
+- [x] Plan new Performance Sets by type of sound, and rearrange them
+- Write planned sets for the One. The format of a Performance Set export is still unknown; writing a whole User Space is possible but riskier, because it replaces everything on the One
 - Browse the effects presets stored in a User Space
 
 ## Phase 3: Live editor

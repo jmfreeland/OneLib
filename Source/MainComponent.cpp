@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "SetPlan.h"
 #include <cmath>
 
 namespace
@@ -9,6 +10,15 @@ const juce::Colour background { 0xff1a1817 }, panel { 0xff232120 }, line { 0xff3
 juce::Font font (float h, bool bold = false)
 {
     return juce::Font (juce::FontOptions ("Helvetica Neue", h, bold ? juce::Font::bold : juce::Font::plain));
+}
+
+constexpr int addMissingId = 9001, makePlanId = 9002;         // in the view menu
+
+int planned (const std::vector<PerformanceSet>& sets)
+{
+    int n = 0;
+    for (const auto& s : sets) n += (int) s.slots.size();
+    return n;
 }
 
 juce::String plural (int n, const juce::String& noun) { return juce::String (n) + " " + noun + (n == 1 ? "" : "s"); }
@@ -77,16 +87,39 @@ void RowList::paintListBoxItem (int i, juce::Graphics& g, int w, int h, bool)
 }
 
 //==============================================================================
-struct SetGrid::Pad : juce::Button
+struct SetGrid::Pad : juce::Button, juce::DragAndDropTarget
 {
-    Pad() : Button ({}) {}
+    Pad (SetGrid& g, int i) : Button ({}), owner (g), index (i) {}
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        menu = e.mods.isPopupMenu();
+        if (! menu) Button::mouseDown (e);
+        else if (owner.editable && cell.name.isNotEmpty() && owner.onMenu) owner.onMenu (index);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (menu) return;
+        if (owner.editable && cell.name.isNotEmpty() && e.getDistanceFromDragStart() > 6 && ! owner.isDragAndDropActive())
+            owner.startDragging (index, this);
+        Button::mouseDrag (e);
+    }
+    void mouseUp (const juce::MouseEvent& e) override { if (! menu) Button::mouseUp (e); }
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.sourceComponent != this && dynamic_cast<Pad*> (d.sourceComponent.get()) != nullptr; }
+    void itemDragEnter (const SourceDetails&) override { target = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { target = false; repaint(); }
+    void itemDropped (const SourceDetails& d) override
+    {
+        target = false;
+        repaint();
+        if (owner.onMove) owner.onMove (d.description, index);
+    }
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
         const auto b = getLocalBounds().toFloat().reduced (2.0f);
         const bool empty = cell.name.isEmpty();
         g.setColour (selected ? selectedRow : empty ? background : panel.brighter (over && cell.present ? 0.12f : 0.03f));
         g.fillRoundedRectangle (b, 4.0f);
-        g.setColour (selected || hasKeyboardFocus (false) ? amber : line.withAlpha (empty ? 0.4f : 1.0f));
+        g.setColour (selected || target || hasKeyboardFocus (false) ? amber : line.withAlpha (empty ? 0.4f : 1.0f));
         g.drawRoundedRectangle (b.reduced (0.5f), 4.0f, 1.0f);
         if (empty) return;
         const float alpha = cell.present && cell.matches ? 1.0f : 0.3f;
@@ -105,15 +138,17 @@ struct SetGrid::Pad : juce::Button
         g.setFont (font (12.5f, true));
         g.drawFittedText (cell.name, r, juce::Justification::topLeft, juce::jmax (1, r.getHeight() / 14), 0.8f);
     }
+    SetGrid& owner;
+    const int index;
     Cell cell;
-    bool selected = false;
+    bool selected = false, target = false, menu = false;
 };
 
 SetGrid::SetGrid()
 {
     for (int i = 0; i < PerformanceSet::numSlots; ++i)
     {
-        auto pad = std::make_unique<Pad>();
+        auto pad = std::make_unique<Pad> (*this, i);
         pad->onClick = [this, i, p = pad.get()]
         {
             if (! p->cell.present) return;
@@ -265,7 +300,9 @@ MainComponent::MainComponent (Library& l)
     category.onChange = mood.onChange = favorites.onClick = duplicates.onClick = [this] { refilter(); };
     view.setTitle ("View");
     view.setTooltip ("Show all presets, or the slots of a Performance Set");
-    view.onChange = [this] { showSet (view.getSelectedId() - 2); };
+    view.onChange = [this] { viewChosen(); };
+    grid.onMove = [this] (int from, int to) { movePlanned (from, to); };
+    grid.onMenu = [this] (int slot) { planMenu (slot); };
     grid.onPick = [this] (int slot, bool add) { pick (slot, add); };
     port.setTitle ("MIDI port");
     port.setTooltip ("The MIDI port your Moog One is connected to. Selecting a preset calls it up on the One.");
@@ -386,7 +423,17 @@ void MainComponent::refreshFilters()
     view.addItem ("All presets", 1);
     int id = 2;
     for (const auto& s : library.sets()) view.addItem ("Set " + juce::String (s.number) + ": " + s.name, id++);
-    if (shownSet >= (int) library.sets().size()) shownSet = -1;
+    if (! library.entries().empty())
+    {
+        view.addSeparator();
+        view.addSectionHeading ("New sets, not on the One yet");
+        id = planBase + 2;
+        for (const auto& s : library.plan()) view.addItem ("New " + juce::String (s.number) + ": " + s.name, id++);
+        if (const int n = library.plan().empty() ? 0 : planned (setplan::missing (library.plan(), library.entries())); n > 0)
+            view.addItem ("Add " + plural (n, "preset") + " not in a new set", addMissingId);
+        view.addItem (library.plan().empty() ? "Make new sets by sound" : "Start the new sets over...", makePlanId);
+    }
+    if (shown() == nullptr) shownSet = -1;
     view.setSelectedId (shownSet + 2, juce::dontSendNotification);
 }
 
@@ -464,15 +511,18 @@ void MainComponent::clearFilters()
 
 void MainComponent::updateGrid()
 {
-    const bool showing = juce::isPositiveAndBelow (shownSet, (int) library.sets().size());
+    const auto* set = shown();
+    const bool showing = set != nullptr;
     grid.setVisible (showing);
     table.setVisible (! showing);
     hint.setVisible (! showing && visible.empty());
+    grid.editable = showingPlan();
     if (! showing) return;
+    if (showingPlan()) count.setText (juce::String (set->slots.size()) + " of 64 slots. Drag to rearrange, right-click to move", juce::dontSendNotification);
 
     const std::set<juce::String> matching (visible.begin(), visible.end());
     std::vector<SetGrid::Cell> cells ((size_t) PerformanceSet::numSlots);
-    for (const auto& [index, slot] : library.sets()[(size_t) shownSet].slots)
+    for (const auto& [index, slot] : set->slots)
     {
         const auto* e = library.find (slot.id);
         cells[(size_t) index] = { slot.id, slot.name, e ? e->category : juce::String(), e != nullptr,
@@ -484,17 +534,132 @@ void MainComponent::updateGrid()
 
 void MainComponent::showSet (int index)
 {
-    shownSet = juce::isPositiveAndBelow (index, (int) library.sets().size()) ? index : -1;
-    if (shownSet >= 0) lastSet = shownSet;
+    shownSet = index;
+    if (shown() == nullptr) shownSet = -1;
+    if (shownSet >= 0 && ! showingPlan()) lastSet = shownSet;
     view.setSelectedId (shownSet + 2, juce::dontSendNotification);
     gridSelection.clear();
-    updateGrid();
+    refilter();
     selectionChanged();
+}
+
+const PerformanceSet* MainComponent::shown() const
+{
+    const auto& sets = showingPlan() ? library.plan() : library.sets();
+    const int i = showingPlan() ? shownSet - planBase : shownSet;
+    return juce::isPositiveAndBelow (i, (int) sets.size()) ? &sets[(size_t) i] : nullptr;
+}
+
+void MainComponent::viewChosen()
+{
+    const int id = view.getSelectedId();
+    if (id != addMissingId && id != makePlanId) { showSet (id - 2); return; }
+    view.setSelectedId (shownSet + 2, juce::dontSendNotification);
+    if (id == makePlanId)
+    {
+        if (library.plan().empty()) { makePlan(); return; }
+        question = juce::AlertWindow::showScopedAsync (
+            juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle ("Start the new sets over?")
+                .withMessage ("Presets you moved go back to where OneLib put them. Favorites are kept. Nothing changes on the Moog One.")
+                .withButton ("Start over").withButton ("Cancel").withAssociatedComponent (this),
+            [this] (int result) { if (result == 1) makePlan(); });
+        return;
+    }
+    attempt ([&]
+    {
+        auto plan = library.plan();
+        const int first = (int) plan.size();
+        for (auto& s : setplan::missing (plan, library.entries())) plan.push_back (s);
+        library.setPlan (std::move (plan));
+        refreshFilters();
+        showSet (planBase + first);
+    });
+}
+
+void MainComponent::makePlan()
+{
+    attempt ([&]
+    {
+        library.setPlan (setplan::build (library.entries()));
+        refreshFilters();
+        showSet (planBase);
+        say ("Made " + plural ((int) library.plan().size(), "new set") + ". They are only in OneLib for now.");
+    });
+}
+
+void MainComponent::movePlanned (int from, int to)
+{
+    if (! showingPlan() || shown() == nullptr || from == to) return;
+    attempt ([&]
+    {
+        auto plan = library.plan();
+        auto& slots = plan[(size_t) (shownSet - planBase)].slots;
+        const auto a = slots.find (from), b = slots.find (to);
+        if (a == slots.end()) return;
+        const auto moved = a->second;
+        if (b != slots.end()) a->second = b->second; else slots.erase (a);
+        slots[to] = moved;
+        library.setPlan (std::move (plan));
+        updateGrid();
+    });
+}
+
+void MainComponent::sendToPlanned (int slot, int target)
+{
+    if (! showingPlan() || shown() == nullptr) return;
+    attempt ([&]
+    {
+        auto plan = library.plan();
+        auto& from = plan[(size_t) (shownSet - planBase)].slots;
+        const auto it = from.find (slot);
+        if (it == from.end()) return;
+        const auto moved = it->second;
+        juce::String message = "Took " + moved.name + " out of this set";
+        if (juce::isPositiveAndBelow (target, (int) plan.size()))
+        {
+            auto& to = plan[(size_t) target];
+            const int free = setplan::freeSlot (to);
+            if (free < 0) throw Library::Error ((to.name + " is full").toStdString());
+            to.slots[free] = moved;
+            message = "Moved " + moved.name + " to " + to.name + ", slot " + PerformanceSet::slotName (free);
+        }
+        from.erase (slot);
+        library.setPlan (std::move (plan));
+        gridSelection.clear();
+        refreshFilters();
+        updateGrid();
+        selectionChanged();
+        say (message);
+    });
+}
+
+void MainComponent::planMenu (int slot)
+{
+    const auto* set = shown();
+    if (! showingPlan() || set == nullptr) return;
+    juce::PopupMenu menu;
+    if (set->name == setplan::favoritesName)                 // follows the stars
+    {
+        const auto id = set->slots.at (slot).id;
+        menu.addItem ("Remove from favorites", [this, id] { toggleFavorite (id); });
+    }
+    else
+    {
+        menu.addSectionHeader ("Move " + set->slots.at (slot).name + " to");
+        for (int i = 0; i < (int) library.plan().size(); ++i)
+            if (const auto& s = library.plan()[(size_t) i]; i != shownSet - planBase && s.name != setplan::favoritesName)
+                menu.addItem (s.name, setplan::freeSlot (s) >= 0, false, [this, slot, i] { sendToPlanned (slot, i); });
+        menu.addSeparator();
+        menu.addItem ("Take out of the new sets", [this, slot] { sendToPlanned (slot, -1); });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
 }
 
 void MainComponent::pick (int slot, bool addToSelection)
 {
-    const auto& slots = library.sets()[(size_t) shownSet].slots;
+    if (shown() == nullptr) return;
+    const auto& slots = shown()->slots;
     const auto it = slots.find (slot);
     if (it == slots.end()) return;
     const auto id = it->second.id;
@@ -503,7 +668,7 @@ void MainComponent::pick (int slot, bool addToSelection)
     else gridSelection.add (id);
     grid.setSelected (gridSelection);
     selectionChanged();
-    if (! addToSelection) audition (slot);
+    if (! addToSelection) audition (showingPlan() ? -1 : slot);   // new sets aren't on the One, so look the preset up
 }
 
 int MainComponent::liveSet() const

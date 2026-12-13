@@ -47,6 +47,8 @@ public:
     juce::File presetFile (const juce::String& id) const { return presetsDir().getChildFile (id + ".m1p"); }
     juce::StringArray duplicatesOf (const Entry&) const;             // names
     const std::vector<PerformanceSet>& sets() const { return performanceSets; }   // from the latest User Space
+    const std::vector<PerformanceSet>& plan() const { return plannedSets; }       // new sets, not on the One yet
+    void setPlan (std::vector<PerformanceSet>);
     juce::StringArray slotsOf (const juce::String& id) const;        // "A1", or "2:A1" if several sets are in use
     juce::String warning() const { return startupWarning; }
 
@@ -73,7 +75,7 @@ private:
 
     juce::File root;
     std::map<juce::String, Entry> items;
-    std::vector<PerformanceSet> performanceSets;
+    std::vector<PerformanceSet> performanceSets, plannedSets;
     std::map<juce::String, juce::StringArray> slots;
     juce::String startupWarning;
 };

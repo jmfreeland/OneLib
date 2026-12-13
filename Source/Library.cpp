@@ -1,4 +1,5 @@
 #include "Library.h"
+#include "SetPlan.h"
 #include <juce_cryptography/juce_cryptography.h>
 
 namespace
@@ -154,6 +155,7 @@ Library::Library (juce::File r) : root (std::move (r))
                 items.emplace (e->id, *e);
             }
             if (auto* sets = json["sets"].getArray()) for (const auto& v : *sets) performanceSets.push_back (PerformanceSet::fromVar (v));
+            if (auto* sets = json["plan"].getArray()) for (const auto& v : *sets) plannedSets.push_back (PerformanceSet::fromVar (v));
             indexSlots();
         }
         else
@@ -274,6 +276,12 @@ juce::StringArray Library::slotsOf (const juce::String& id) const
     return it == slots.end() ? juce::StringArray() : it->second;
 }
 
+void Library::setPlan (std::vector<PerformanceSet> p)
+{
+    plannedSets = std::move (p);
+    save();
+}
+
 void Library::annotate (const juce::String& id, bool favorite, const juce::String& tags, const juce::String& notes)
 {
     const auto it = items.find (id);
@@ -285,6 +293,7 @@ void Library::annotate (const juce::String& id, bool favorite, const juce::Strin
     it->second.favorite = favorite;
     it->second.tags = list;
     it->second.notes = notes;
+    setplan::updateFavorites (plannedSets, items);
     save();
 }
 
@@ -355,6 +364,9 @@ void Library::save() const
     juce::Array<juce::var> sets;
     for (const auto& s : performanceSets) sets.add (s.toVar());
     o->setProperty ("sets", sets);
+    juce::Array<juce::var> planned;
+    for (const auto& s : plannedSets) planned.add (s.toVar());
+    o->setProperty ("plan", planned);
     if (! root.getChildFile ("index.json").replaceWithText (juce::JSON::toString (v)))
         throw Error ("Could not save the library index");
 }
