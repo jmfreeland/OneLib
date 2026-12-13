@@ -82,6 +82,7 @@ juce::var Entry::toVar() const
         o->setProperty (key, value);
     o->setProperty ("formatVersion", formatVersion);
     o->setProperty ("favorite", favorite);
+    o->setProperty ("thumbsDown", thumbsDown);
     o->setProperty ("added", added.toMilliseconds());
     juce::Array<juce::var> t, s;
     for (const auto& tag : tags) t.add (tag);
@@ -113,6 +114,7 @@ std::optional<Entry> Entry::fromVar (const juce::var& v)
     e.sound = v["sound"].toString();
     e.formatVersion = v["formatVersion"];
     e.favorite = v["favorite"];
+    e.thumbsDown = v["thumbsDown"];
     e.added = juce::Time ((juce::int64) v["added"]);
     if (auto* t = v["tags"].getArray()) for (const auto& tag : *t) e.tags.add (tag.toString());
     if (auto* s = v["synths"].getArray())
@@ -282,7 +284,7 @@ void Library::setPlan (std::vector<PerformanceSet> p)
     save();
 }
 
-void Library::annotate (const juce::String& id, bool favorite, const juce::String& tags, const juce::String& notes)
+void Library::annotate (const juce::String& id, bool favorite, bool thumbsDown, const juce::String& tags, const juce::String& notes)
 {
     const auto it = items.find (id);
     if (it == items.end()) return;
@@ -291,6 +293,7 @@ void Library::annotate (const juce::String& id, bool favorite, const juce::Strin
     list.removeEmptyStrings();
     list.removeDuplicates (true);
     it->second.favorite = favorite;
+    it->second.thumbsDown = thumbsDown;
     it->second.tags = list;
     it->second.notes = notes;
     setplan::updateFavorites (plannedSets, items);

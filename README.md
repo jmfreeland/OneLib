@@ -30,9 +30,9 @@ The app is in `build/OneLib_artefacts/Release/`. `tools/package.sh` builds it, r
 1. Connect the One by USB or a MIDI interface, and choose that port above the list. A port named Moog One is chosen by itself.
 2. Match the channel to MIDI In Channel in the One's settings.
 3. Load the same Performance Set on the One, then click a slot, or use the arrow keys to step through them. Filters apply, so you can step through only the basses.
-4. Press F to add or remove a favorite, and Space to call up the preset again.
+4. Press F to add or remove a favorite, and Space to call up the preset again. Press D to flag a preset with a thumbs-down, to remind you to take it out of a Performance Set. The flag shows in the list and on the set's grid, and sorts to the top when you click its column. Nothing is removed for you.
 
-The One is sent a Program Change from 0 to 63 for slots A1 to H8 of the set it has loaded. Presets that aren't in that set can't be called up this way. Edits you haven't saved on the One are lost when the preset changes.
+The One is sent a Program Change from 0 to 63 for slots A1 to H8 of the set it has loaded. Presets that aren't in that set can't be called up this way. While viewing a set, Select set sends Bank Select and Program Change 1 to ask the One to load it. This is an experiment, and it's not known whether the One honors it. Edits you haven't saved on the One are lost when the preset changes.
 
 ### Plan new Performance Sets
 

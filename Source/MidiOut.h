@@ -18,6 +18,7 @@ public:
     void setChannel (int);
 
     void callUp (int slot);                              // waits a moment, so skimming only sends the last one
+    bool selectSet (int setNumber);                      // EXPERIMENT: Bank Select MSB 0, LSB set-1, then Program Change 0
     std::function<void (int slot, bool sent)> onSent;
     std::function<void()> onPortsChanged;
 

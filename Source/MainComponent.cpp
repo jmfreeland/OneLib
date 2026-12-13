@@ -21,6 +21,16 @@ int planned (const std::vector<PerformanceSet>& sets)
     return n;
 }
 
+// A small thumbs-down: cuff, palm and a thumb pointing down. Outlined when not filled.
+void drawThumb (juce::Graphics& g, juce::Point<float> c, float s, bool filled = true)
+{
+    juce::Path p;
+    p.addRoundedRectangle (c.x - s, c.y - 0.8f * s, 0.4f * s, 1.1f * s, 0.1f * s);
+    p.addRoundedRectangle (c.x - 0.5f * s, c.y - 0.8f * s, 1.5f * s, 0.9f * s, 0.2f * s);
+    p.addRoundedRectangle (c.x + 0.1f * s, c.y - 0.1f * s, 0.55f * s, 1.0f * s, 0.25f * s);
+    if (filled) g.fillPath (p); else g.strokePath (p, juce::PathStrokeType (1.0f));
+}
+
 juce::String plural (int n, const juce::String& noun) { return juce::String (n) + " " + noun + (n == 1 ? "" : "s"); }
 } // namespace
 
@@ -131,9 +141,14 @@ struct SetGrid::Pad : juce::Button, juce::DragAndDropTarget
             g.setColour (amber.withMultipliedAlpha (alpha));
             g.fillPath (star);
         }
+        if (cell.thumbsDown)
+        {
+            g.setColour (problemRed.withMultipliedAlpha (alpha));
+            drawThumb (g, { b.getRight() - (cell.favorite ? 28.0f : 14.0f), b.getBottom() - 12.0f }, 5.5f);
+        }
         g.setColour (muted.withMultipliedAlpha (alpha));
         g.setFont (font (11.0f));
-        g.drawText (cell.category, r.removeFromBottom (13).withTrimmedRight (cell.favorite ? 12 : 0), juce::Justification::centredLeft);
+        g.drawText (cell.category, r.removeFromBottom (13).withTrimmedRight ((cell.favorite ? 12 : 0) + (cell.thumbsDown ? 14 : 0)), juce::Justification::centredLeft);
         g.setColour (::text.withMultipliedAlpha (alpha));
         g.setFont (font (12.5f, true));
         g.drawFittedText (cell.name, r, juce::Justification::topLeft, juce::jmax (1, r.getHeight() / 14), 0.8f);
@@ -286,7 +301,7 @@ MainComponent::MainComponent (Library& l)
 
     for (auto* c : std::initializer_list<juce::Component*> { &search, &category, &mood, &favorites, &duplicates, &importBtn, &exportBtn,
              &removeBtn, &table, &hint, &title, &subtitle, &status, &editBtn, &saveBtn, &cancelBtn, &tagsLabel, &notesLabel, &tags, &notes,
-             &rows, &editor, &view, &count, &grid, &port, &channel, &favorite })
+             &rows, &editor, &view, &count, &grid, &port, &channel, &selectSetBtn, &favorite, &thumbsDown })
         addAndMakeVisible (c);
 
     search.setTextToShowWhenEmpty ("Search names, tags, notes and synths", muted);
@@ -318,6 +333,15 @@ MainComponent::MainComponent (Library& l)
     channel.setTooltip ("Must match MIDI In Channel in the One's settings");
     for (int c = 1; c <= 16; ++c) channel.addItem ("Ch " + juce::String (c), c);
     channel.onChange = [this] { midi.setChannel (channel.getSelectedId()); };
+    selectSetBtn.setTooltip ("Experiment: sends Bank Select and Program Change 1 to ask the One to load the Performance Set shown");
+    selectSetBtn.onClick = [this]
+    {
+        const auto& sets = library.sets();
+        if (! juce::isPositiveAndBelow (shownSet, (int) sets.size())) return;
+        const int n = sets[(size_t) shownSet].number;
+        if (midi.selectSet (n)) { lastSet = shownSet; say ("Sent Bank Select (MSB 0, LSB " + juce::String (n - 1) + ") and Program Change 1. Did the One switch to Set " + juce::String (n) + "?"); }
+        else say ("The MIDI port is not connected", true);
+    };
     midi.onPortsChanged = [this] { refreshPorts(); };
     midi.onSent = [this] (int slot, bool sent)
     {
@@ -330,6 +354,9 @@ MainComponent::MainComponent (Library& l)
     favorite.setTooltip ("Press F to add or remove the selected preset");
     favorite.setMouseClickGrabsKeyboardFocus (false);    // so the arrow keys keep working
     favorite.onClick = [this] { toggleFavorite (shownId); };
+    thumbsDown.setTooltip ("Press D to flag or unflag the selected preset for removal from a Performance Set");
+    thumbsDown.setMouseClickGrabsKeyboardFocus (false);
+    thumbsDown.onClick = [this] { toggleThumbsDown (shownId); };
     duplicates.setTooltip ("Show presets with the same sound under different names");
     importBtn.onClick = [this] { chooseImport(); };
     exportBtn.onClick = [this] { chooseExport(); };
@@ -347,6 +374,7 @@ MainComponent::MainComponent (Library& l)
     using H = juce::TableHeaderComponent;
     const int flags = H::visible | H::resizable | H::sortable;
     header.addColumn ("", colFavorite, 30, 30, 30, H::visible | H::sortable);
+    header.addColumn ("", colThumb, 30, 30, 30, H::visible | H::sortable);
     header.addColumn ("Name", colName, 205, 100, -1, flags);
     header.addColumn ("Category", colCategory, 95, 50, -1, flags);
     header.addColumn ("Mood", colMood, 95, 50, -1, flags);
@@ -463,6 +491,7 @@ void MainComponent::refilter()
         switch (sortColumn)
         {
             case colFavorite: return (int) b.favorite - (int) a.favorite;
+            case colThumb:    return (int) b.thumbsDown - (int) a.thumbsDown;
             case colCategory: return a.category.compareIgnoreCase (b.category);
             case colMood:     return a.mood.compareIgnoreCase (b.mood);
             case colSynths:   return a.synthNames().compareIgnoreCase (b.synthNames());
@@ -514,6 +543,7 @@ void MainComponent::updateGrid()
     const auto* set = shown();
     const bool showing = set != nullptr;
     grid.setVisible (showing);
+    selectSetBtn.setVisible (showing && ! showingPlan());
     table.setVisible (! showing);
     hint.setVisible (! showing && visible.empty());
     grid.editable = showingPlan();
@@ -526,7 +556,7 @@ void MainComponent::updateGrid()
     {
         const auto* e = library.find (slot.id);
         cells[(size_t) index] = { slot.id, slot.name, e ? e->category : juce::String(), e != nullptr,
-                                  matching.count (slot.id) > 0, e != nullptr && e->favorite };
+                                  matching.count (slot.id) > 0, e != nullptr && e->favorite, e != nullptr && e->thumbsDown };
     }
     grid.setCells (std::move (cells));
     grid.setSelected (gridSelection);
@@ -710,6 +740,7 @@ void MainComponent::refreshPorts()
     port.setSelectedId (selected, juce::dontSendNotification);
     channel.setSelectedId (midi.channel(), juce::dontSendNotification);
     channel.setEnabled (selected > 1);
+    selectSetBtn.setEnabled (selected > 1);
 }
 
 juce::StringArray MainComponent::selectedIds() const { return shownSet >= 0 ? gridSelection : tableIds(); }
@@ -811,6 +842,7 @@ void MainComponent::showSelection()
             tags.setText (e.tags.joinIntoString (", "), false);
             notes.setText (e.notes, false);
             favorite.setToggleState (e.favorite, juce::dontSendNotification);
+            thumbsDown.setToggleState (e.thumbsDown, juce::dontSendNotification);
             shownId = e.id;
             setMode (Mode::view);
         }
@@ -845,7 +877,7 @@ void MainComponent::showSelection()
 void MainComponent::setMode (Mode m)
 {
     mode = m;
-    for (auto* c : std::initializer_list<juce::Component*> { &editBtn, &favorite, &tagsLabel, &tags, &notesLabel, &notes }) c->setVisible (m == Mode::view);
+    for (auto* c : std::initializer_list<juce::Component*> { &editBtn, &favorite, &thumbsDown, &tagsLabel, &tags, &notesLabel, &notes }) c->setVisible (m == Mode::view);
     for (auto* c : std::initializer_list<juce::Component*> { &saveBtn, &cancelBtn, &editor }) c->setVisible (m == Mode::edit);
     rows.setVisible (m == Mode::view || m == Mode::compare);
     if (m != Mode::edit) { fields.clear(); editor.clear(); }
@@ -859,17 +891,26 @@ void MainComponent::commitNotes()
     if (tags.getText() == e->tags.joinIntoString (", ") && notes.getText() == e->notes) return;
     attempt ([&]
     {
-        library.annotate (e->id, e->favorite, tags.getText(), notes.getText());
+        library.annotate (e->id, e->favorite, e->thumbsDown, tags.getText(), notes.getText());
         tags.setText (e->tags.joinIntoString (", "), false);
         table.repaint();
     });
+}
+
+void MainComponent::toggleThumbsDown (const juce::String& id)
+{
+    commitNotes();
+    if (const auto* e = library.find (id))
+        attempt ([&] { library.annotate (id, e->favorite, ! e->thumbsDown, e->tags.joinIntoString (","), e->notes); refilter(); });
+    if (const auto* e = library.find (id); e != nullptr && id == shownId) thumbsDown.setToggleState (e->thumbsDown, juce::dontSendNotification);
+    updateGrid();
 }
 
 void MainComponent::toggleFavorite (const juce::String& id)
 {
     commitNotes();
     if (const auto* e = library.find (id))
-        attempt ([&] { library.annotate (id, ! e->favorite, e->tags.joinIntoString (","), e->notes); refilter(); });
+        attempt ([&] { library.annotate (id, ! e->favorite, e->thumbsDown, e->tags.joinIntoString (","), e->notes); refilter(); });
     if (const auto* e = library.find (id); e != nullptr && id == shownId) favorite.setToggleState (e->favorite, juce::dontSendNotification);
 }
 
@@ -1051,6 +1092,12 @@ void MainComponent::paintCell (juce::Graphics& g, int row, int column, int w, in
         if (e->favorite) g.fillPath (star); else g.strokePath (star, juce::PathStrokeType (1.0f));
         return;
     }
+    if (column == colThumb)
+    {
+        g.setColour (e->thumbsDown ? problemRed : muted.withAlpha (0.5f));
+        drawThumb (g, { (float) w * 0.5f, (float) h * 0.5f }, 7.0f, e->thumbsDown);
+        return;
+    }
     const auto s = column == colName ? (e->name.isEmpty() ? juce::String ("(unnamed)") : e->name)
                  : column == colCategory ? e->category : column == colMood ? e->mood
                  : column == colSynths ? e->synthNames()
@@ -1062,8 +1109,9 @@ void MainComponent::paintCell (juce::Graphics& g, int row, int column, int w, in
 
 void MainComponent::cellClicked (int row, int column, const juce::MouseEvent&)
 {
-    if (column == colFavorite && mode != Mode::edit && juce::isPositiveAndBelow (row, (int) visible.size()))
-        toggleFavorite (visible[(size_t) row]);
+    if (mode == Mode::edit || ! juce::isPositiveAndBelow (row, (int) visible.size())) return;
+    if (column == colFavorite) toggleFavorite (visible[(size_t) row]);
+    else if (column == colThumb) toggleThumbsDown (visible[(size_t) row]);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& k)
@@ -1074,6 +1122,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('e', cmd, 0) && mode == Mode::view) { beginEdit(); return true; }
     if (k == juce::KeyPress ('s', cmd, 0) && mode == Mode::edit) { saveBtn.triggerClick(); return true; }
     if (k == juce::KeyPress ('f') && mode == Mode::view) { toggleFavorite (shownId); return true; }
+    if (k == juce::KeyPress ('d') && mode == Mode::view) { toggleThumbsDown (shownId); return true; }
     if (k == juce::KeyPress (juce::KeyPress::spaceKey) && mode == Mode::view) { audition(); return true; }
     return false;
 }
@@ -1123,6 +1172,8 @@ void MainComponent::resized()
     auto d = b.removeFromRight (juce::jmax (360, getWidth() * 36 / 100)).reduced (16, 12);
     auto strip = b.removeFromTop (40).reduced (8, 6);
     view.setBounds (strip.removeFromLeft (220));
+    selectSetBtn.setBounds (strip.removeFromRight (84));
+    strip.removeFromRight (6);
     channel.setBounds (strip.removeFromRight (74));
     strip.removeFromRight (6);
     port.setBounds (strip.removeFromRight (210));
@@ -1145,6 +1196,7 @@ void MainComponent::resized()
     {
         auto labels = d.removeFromTop (20);
         favorite.setBounds (labels.removeFromRight (92));
+        thumbsDown.setBounds (labels.removeFromRight (116));
         tagsLabel.setBounds (labels);
         tags.setBounds (d.removeFromTop (27));
         d.removeFromTop (4);

@@ -18,6 +18,7 @@ struct Entry
     std::array<Synth, 3> synths;
     juce::StringArray tags;
     bool favorite = false;
+    bool thumbsDown = false;                 // marked for removal from a Performance Set
     juce::Time added;
 
     juce::String synthNames() const;         // enabled synths, comma separated
@@ -61,7 +62,7 @@ public:
     juce::File presetsDir() const { return root.getChildFile ("Presets"); }
     std::set<juce::String> ids() const;
 
-    void annotate (const juce::String& id, bool favorite, const juce::String& tags, const juce::String& notes);
+    void annotate (const juce::String& id, bool favorite, bool thumbsDown, const juce::String& tags, const juce::String& notes);
     juce::String saveCopy (const juce::String& id, const std::map<std::string, juce::String>& meta,
                            const std::map<std::string, double>& params);        // returns the new id
     void remove (const juce::String& id);                                       // moves the file to the Trash

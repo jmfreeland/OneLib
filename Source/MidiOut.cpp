@@ -79,3 +79,14 @@ void MidiOut::timerCallback()
     if (output != nullptr) output->sendMessageNow (juce::MidiMessage::programChange (midiChannel, pending));
     if (onSent) onSent (pending, output != nullptr);
 }
+
+// Untested on hardware: whether the One treats Bank Select as choosing a Performance Set.
+bool MidiOut::selectSet (int setNumber)
+{
+    if (output == nullptr || ! juce::isPositiveAndBelow (setNumber - 1, 128)) return false;
+    stopTimer();
+    output->sendMessageNow (juce::MidiMessage::controllerEvent (midiChannel, 0, 0));
+    output->sendMessageNow (juce::MidiMessage::controllerEvent (midiChannel, 32, setNumber - 1));
+    output->sendMessageNow (juce::MidiMessage::programChange (midiChannel, 0));
+    return true;
+}

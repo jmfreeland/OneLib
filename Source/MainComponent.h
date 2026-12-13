@@ -33,7 +33,7 @@ private:
 class SetGrid : public juce::Component, public juce::DragAndDropContainer
 {
 public:
-    struct Cell { juce::String id, name, category; bool present = false, matches = true, favorite = false; };
+    struct Cell { juce::String id, name, category; bool present = false, matches = true, favorite = false, thumbsDown = false; };
     SetGrid();
     ~SetGrid() override;
     void setCells (std::vector<Cell>);                   // 64, A1 first
@@ -83,7 +83,7 @@ private:
     class Importer;
     class EditField;
     enum class Mode { empty, view, compare, edit };
-    enum Column { colFavorite = 1, colName, colCategory, colMood, colSynths, colTags, colSlot };
+    enum Column { colFavorite = 1, colThumb, colName, colCategory, colMood, colSynths, colTags, colSlot };
 
     // TableListBoxModel
     int getNumRows() override { return (int) visible.size(); }
@@ -114,6 +114,7 @@ private:
     void setMode (Mode);
     int subtitleHeight (int width) const;
     void toggleFavorite (const juce::String& id);
+    void toggleThumbsDown (const juce::String& id);
     void chooseImport();
     void chooseExport();
     void removeSelected();
@@ -138,8 +139,9 @@ private:
     juce::StringArray gridSelection;
     MidiOut midi;
     juce::ComboBox port, channel;
+    juce::TextButton selectSetBtn { "Select set" };
     bool quiet = false;                                  // selection is changing, but not by hand
-    juce::ToggleButton favorite { "Favorite" }, favorites { "Favorites" }, duplicates { "Duplicates" };
+    juce::ToggleButton thumbsDown { "Thumbs down" }, favorite { "Favorite" }, favorites { "Favorites" }, duplicates { "Duplicates" };
     juce::TextButton importBtn { "Import..." }, exportBtn { "Export..." }, removeBtn { "Remove" };
     juce::TableListBox table { {}, this };
     juce::Label hint, title, subtitle, status;

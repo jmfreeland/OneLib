@@ -77,7 +77,7 @@ int main (int argc, char** argv)
         for (const auto& [id, e] : lib.entries()) if (e.name == "A") a = id;
         CHECK (lib.find (a)->synths[0].enabled && ! lib.find (a)->synths[1].enabled && ! lib.find (a)->synths[2].enabled);
         CHECK (lib.duplicatesOf (*lib.find (a)) == juce::StringArray ("B"));
-        lib.annotate (a, true, "Live, live ,,Pads", "for the encore");
+        lib.annotate (a, true, true, "Live, live ,,Pads", "for the encore");
 
         CHECK_THROWS (lib.saveCopy (a, {}, { { cutoff, 60 } }));
         CHECK_THROWS (lib.saveCopy (a, { { "name", " " } }, {}));
@@ -93,7 +93,7 @@ int main (int argc, char** argv)
         Library lib (root);
         lib.useTrash = false;
         CHECK (lib.entries().size() == 3);
-        CHECK (lib.find (a)->favorite && lib.find (a)->tags == juce::StringArray ("live", "pads") && lib.find (a)->notes == "for the encore");
+        CHECK (lib.find (a)->favorite && lib.find (a)->thumbsDown && lib.find (a)->tags == juce::StringArray ("live", "pads") && lib.find (a)->notes == "for the encore");
         lib.remove (copy);
         CHECK (lib.entries().size() == 2 && ! lib.presetFile (copy).exists());
     }
