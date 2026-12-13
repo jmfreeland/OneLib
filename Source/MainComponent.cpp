@@ -91,9 +91,16 @@ struct SetGrid::Pad : juce::Button
         if (empty) return;
         const float alpha = cell.present && cell.matches ? 1.0f : 0.3f;
         auto r = getLocalBounds().reduced (8, 6);
+        if (cell.favorite)
+        {
+            juce::Path star;
+            star.addStar ({ b.getRight() - 11.0f, b.getBottom() - 11.0f }, 5, 2.8f, 6.0f);
+            g.setColour (amber.withMultipliedAlpha (alpha));
+            g.fillPath (star);
+        }
         g.setColour (muted.withMultipliedAlpha (alpha));
         g.setFont (font (11.0f));
-        g.drawText (cell.category, r.removeFromBottom (13), juce::Justification::centredLeft);
+        g.drawText (cell.category, r.removeFromBottom (13).withTrimmedRight (cell.favorite ? 12 : 0), juce::Justification::centredLeft);
         g.setColour (::text.withMultipliedAlpha (alpha));
         g.setFont (font (12.5f, true));
         g.drawFittedText (cell.name, r, juce::Justification::topLeft, juce::jmax (1, r.getHeight() / 14), 0.8f);
@@ -107,9 +114,11 @@ SetGrid::SetGrid()
     for (int i = 0; i < PerformanceSet::numSlots; ++i)
     {
         auto pad = std::make_unique<Pad>();
-        pad->onClick = [this, p = pad.get()]
+        pad->onClick = [this, i, p = pad.get()]
         {
-            if (p->cell.present && onPick) onPick (p->cell.id, juce::ModifierKeys::currentModifiers.isCommandDown());
+            if (! p->cell.present) return;
+            current = i;
+            if (onPick) onPick (i, juce::ModifierKeys::currentModifiers.isCommandDown());
         };
         addAndMakeVisible (*pad);
         pads.push_back (std::move (pad));
@@ -134,6 +143,23 @@ void SetGrid::setCells (std::vector<Cell> cells)
 void SetGrid::setSelected (const juce::StringArray& ids)
 {
     for (auto& p : pads) { p->selected = p->cell.present && ids.contains (p->cell.id); p->repaint(); }
+}
+
+bool SetGrid::keyPressed (const juce::KeyPress& k)
+{
+    using K = juce::KeyPress;
+    const int step = k == K (K::rightKey) ? 1 : k == K (K::leftKey) ? -1 : k == K (K::downKey) ? 8 : k == K (K::upKey) ? -8 : 0;
+    if (step == 0) return false;
+    for (int i = current < 0 ? (step > 0 ? 0 : -1) : current + step; juce::isPositiveAndBelow (i, (int) pads.size()); i += step)
+    {
+        auto& p = *pads[(size_t) i];
+        if (! p.cell.present || ! p.cell.matches) continue;
+        current = i;
+        p.grabKeyboardFocus();
+        if (onPick) onPick (i, false);
+        break;
+    }
+    return true;
 }
 
 juce::Rectangle<int> SetGrid::cellBounds (int i) const
@@ -217,14 +243,15 @@ private:
 };
 
 //==============================================================================
-MainComponent::MainComponent (Library& l) : library (l)
+MainComponent::MainComponent (Library& l)
+    : library (l), midi (l.presetsDir().getSiblingFile ("midi.json"))
 {
     setLookAndFeel (&lnf);
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);     // for menus and message boxes
 
     for (auto* c : std::initializer_list<juce::Component*> { &search, &category, &mood, &favorites, &duplicates, &importBtn, &exportBtn,
              &removeBtn, &table, &hint, &title, &subtitle, &status, &editBtn, &saveBtn, &cancelBtn, &tagsLabel, &notesLabel, &tags, &notes,
-             &rows, &editor, &view, &count, &grid })
+             &rows, &editor, &view, &count, &grid, &port, &channel, &favorite })
         addAndMakeVisible (c);
 
     search.setTextToShowWhenEmpty ("Search names, tags, notes and synths", muted);
@@ -239,7 +266,33 @@ MainComponent::MainComponent (Library& l) : library (l)
     view.setTitle ("View");
     view.setTooltip ("Show all presets, or the slots of a Performance Set");
     view.onChange = [this] { showSet (view.getSelectedId() - 2); };
-    grid.onPick = [this] (const juce::String& id, bool add) { pick (id, add); };
+    grid.onPick = [this] (int slot, bool add) { pick (slot, add); };
+    port.setTitle ("MIDI port");
+    port.setTooltip ("The MIDI port your Moog One is connected to. Selecting a preset calls it up on the One.");
+    port.onChange = [this]
+    {
+        const auto list = midi.ports();
+        const int i = port.getSelectedId() - 2;
+        if (port.getSelectedId() == 1) midi.choose ({});
+        else if (juce::isPositiveAndBelow (i, (int) list.size())) midi.choose (list[(size_t) i]);
+        refreshPorts();
+    };
+    channel.setTitle ("MIDI channel");
+    channel.setTooltip ("Must match MIDI In Channel in the One's settings");
+    for (int c = 1; c <= 16; ++c) channel.addItem ("Ch " + juce::String (c), c);
+    channel.onChange = [this] { midi.setChannel (channel.getSelectedId()); };
+    midi.onPortsChanged = [this] { refreshPorts(); };
+    midi.onSent = [this] (int slot, bool sent)
+    {
+        const int s = liveSet();
+        if (! sent) say ("The MIDI port is not connected", true);
+        else if (s >= 0) say ("Sent " + PerformanceSet::slotName (slot) + " to " + midi.chosen().name + ". The One needs Set "
+                              + juce::String (library.sets()[(size_t) s].number) + " loaded.");
+    };
+    refreshPorts();
+    favorite.setTooltip ("Press F to add or remove the selected preset");
+    favorite.setMouseClickGrabsKeyboardFocus (false);    // so the arrow keys keep working
+    favorite.onClick = [this] { toggleFavorite (shownId); };
     duplicates.setTooltip ("Show presets with the same sound under different names");
     importBtn.onClick = [this] { chooseImport(); };
     exportBtn.onClick = [this] { chooseExport(); };
@@ -339,6 +392,7 @@ void MainComponent::refreshFilters()
 
 void MainComponent::refilter()
 {
+    const juce::ScopedValueSetter<bool> notByHand (quiet, true);
     const auto keep = tableIds();
     const auto words = juce::StringArray::fromTokens (search.getText(), true);
     std::map<juce::String, int> counts;
@@ -398,6 +452,16 @@ void MainComponent::refilter()
     updateGrid();
 }
 
+void MainComponent::clearFilters()
+{
+    search.clear();
+    category.setSelectedId (1, juce::dontSendNotification);
+    mood.setSelectedId (1, juce::dontSendNotification);
+    favorites.setToggleState (false, juce::dontSendNotification);
+    duplicates.setToggleState (false, juce::dontSendNotification);
+    refilter();
+}
+
 void MainComponent::updateGrid()
 {
     const bool showing = juce::isPositiveAndBelow (shownSet, (int) library.sets().size());
@@ -411,7 +475,8 @@ void MainComponent::updateGrid()
     for (const auto& [index, slot] : library.sets()[(size_t) shownSet].slots)
     {
         const auto* e = library.find (slot.id);
-        cells[(size_t) index] = { slot.id, slot.name, e ? e->category : juce::String(), e != nullptr, matching.count (slot.id) > 0 };
+        cells[(size_t) index] = { slot.id, slot.name, e ? e->category : juce::String(), e != nullptr,
+                                  matching.count (slot.id) > 0, e != nullptr && e->favorite };
     }
     grid.setCells (std::move (cells));
     grid.setSelected (gridSelection);
@@ -420,19 +485,66 @@ void MainComponent::updateGrid()
 void MainComponent::showSet (int index)
 {
     shownSet = juce::isPositiveAndBelow (index, (int) library.sets().size()) ? index : -1;
+    if (shownSet >= 0) lastSet = shownSet;
     view.setSelectedId (shownSet + 2, juce::dontSendNotification);
     gridSelection.clear();
     updateGrid();
     selectionChanged();
 }
 
-void MainComponent::pick (const juce::String& id, bool addToSelection)
+void MainComponent::pick (int slot, bool addToSelection)
 {
+    const auto& slots = library.sets()[(size_t) shownSet].slots;
+    const auto it = slots.find (slot);
+    if (it == slots.end()) return;
+    const auto id = it->second.id;
     if (! addToSelection) gridSelection = { id };
     else if (gridSelection.contains (id)) gridSelection.removeString (id);
     else gridSelection.add (id);
     grid.setSelected (gridSelection);
     selectionChanged();
+    if (! addToSelection) audition (slot);
+}
+
+int MainComponent::liveSet() const
+{
+    const auto& sets = library.sets();
+    if (juce::isPositiveAndBelow (lastSet, (int) sets.size())) return lastSet;
+    for (int i = 0; i < (int) sets.size(); ++i) if (! sets[(size_t) i].slots.empty()) return i;
+    return -1;
+}
+
+void MainComponent::audition (int slot)
+{
+    const auto ids = selectedIds();
+    if (midi.chosen().id.isEmpty() || mode == Mode::edit || ids.size() != 1) return;
+    const int s = liveSet();
+    if (slot < 0 && s >= 0)
+        for (const auto& [index, where] : library.sets()[(size_t) s].slots) if (where.id == ids[0]) { slot = index; break; }
+    if (slot >= 0) midi.callUp (slot);
+    else say (library.find (ids[0])->name + (s < 0 ? juce::String (" is not in a Performance Set")
+                                                   : " is not in Set " + juce::String (library.sets()[(size_t) s].number))
+              + ", so it can't be called up over MIDI");
+}
+
+void MainComponent::refreshPorts()
+{
+    port.clear (juce::dontSendNotification);
+    port.addItem ("MIDI off", 1);
+    int id = 2, selected = 1;
+    for (const auto& p : midi.ports())
+    {
+        if (midi.connected() && p.id == midi.chosen().id) selected = id;
+        port.addItem (p.name, id++);
+    }
+    if (! midi.connected() && midi.chosen().id.isNotEmpty())
+    {
+        port.addItem (midi.chosen().name + " (not connected)", id);
+        selected = id;
+    }
+    port.setSelectedId (selected, juce::dontSendNotification);
+    channel.setSelectedId (midi.channel(), juce::dontSendNotification);
+    channel.setEnabled (selected > 1);
 }
 
 juce::StringArray MainComponent::selectedIds() const { return shownSet >= 0 ? gridSelection : tableIds(); }
@@ -464,7 +576,12 @@ void MainComponent::select (const juce::StringArray& names)
     showSelection();
 }
 
-void MainComponent::selectedRowsChanged (int) { if (shownSet < 0) selectionChanged(); }
+void MainComponent::selectedRowsChanged (int) 
+{
+    if (shownSet >= 0) return;
+    selectionChanged();
+    if (! quiet) audition();
+}
 
 void MainComponent::selectionChanged()
 {
@@ -528,6 +645,7 @@ void MainComponent::showSelection()
             subtitle.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
             tags.setText (e.tags.joinIntoString (", "), false);
             notes.setText (e.notes, false);
+            favorite.setToggleState (e.favorite, juce::dontSendNotification);
             shownId = e.id;
             setMode (Mode::view);
         }
@@ -562,7 +680,7 @@ void MainComponent::showSelection()
 void MainComponent::setMode (Mode m)
 {
     mode = m;
-    for (auto* c : std::initializer_list<juce::Component*> { &editBtn, &tagsLabel, &tags, &notesLabel, &notes }) c->setVisible (m == Mode::view);
+    for (auto* c : std::initializer_list<juce::Component*> { &editBtn, &favorite, &tagsLabel, &tags, &notesLabel, &notes }) c->setVisible (m == Mode::view);
     for (auto* c : std::initializer_list<juce::Component*> { &saveBtn, &cancelBtn, &editor }) c->setVisible (m == Mode::edit);
     rows.setVisible (m == Mode::view || m == Mode::compare);
     if (m != Mode::edit) { fields.clear(); editor.clear(); }
@@ -587,6 +705,7 @@ void MainComponent::toggleFavorite (const juce::String& id)
     commitNotes();
     if (const auto* e = library.find (id))
         attempt ([&] { library.annotate (id, ! e->favorite, e->tags.joinIntoString (","), e->notes); refilter(); });
+    if (const auto* e = library.find (id); e != nullptr && id == shownId) favorite.setToggleState (e->favorite, juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -647,15 +766,7 @@ void MainComponent::saveEdit()
         setMode (Mode::empty);
         showSet (-1);
         refreshFilters();
-        if (! search.isEmpty() || category.getSelectedId() > 1 || mood.getSelectedId() > 1 || favorites.getToggleState() || duplicates.getToggleState())
-        {
-            search.clear();                                  // make sure the new preset is visible
-            category.setSelectedId (1, juce::dontSendNotification);
-            mood.setSelectedId (1, juce::dontSendNotification);
-            favorites.setToggleState (false, juce::dontSendNotification);
-            duplicates.setToggleState (false, juce::dontSendNotification);
-        }
-        refilter();
+        clearFilters();                                      // make sure the new preset is visible
         selectIds ({ id });
         showSelection();
         say ("Saved " + library.find (id)->name + " as a new preset");
@@ -678,9 +789,20 @@ void MainComponent::finishImport()
     const auto& r = done->result;
     attempt ([&]
     {
+        const bool first = library.entries().empty();
         library.commit (r);
         refreshFilters();
         refilter();
+        if (! first && ! r.added.empty())                    // show what's new, ready to tag or export
+        {
+            clearFilters();
+            showSet (-1);
+            juce::StringArray ids;
+            for (const auto& e : r.added) ids.add (e.id);
+            const juce::ScopedValueSetter<bool> notByHand (quiet, true);
+            selectIds (ids);
+            showSelection();
+        }
         if (r.found == 0 && r.failed.empty()) { say ("No Moog One presets or User Spaces (.m1p or .m1u files) found there", true); return; }
         auto m = "Added " + plural ((int) r.added.size(), "preset") + ", already had " + juce::String (r.alreadyHad);
         if (r.sets) m << ", read " << plural ((int) r.sets->size(), "performance set");
@@ -786,6 +908,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('i', cmd, 0)) { chooseImport(); return true; }
     if (k == juce::KeyPress ('e', cmd, 0) && mode == Mode::view) { beginEdit(); return true; }
     if (k == juce::KeyPress ('s', cmd, 0) && mode == Mode::edit) { saveBtn.triggerClick(); return true; }
+    if (k == juce::KeyPress ('f') && mode == Mode::view) { toggleFavorite (shownId); return true; }
+    if (k == juce::KeyPress (juce::KeyPress::spaceKey) && mode == Mode::view) { audition(); return true; }
     return false;
 }
 
@@ -834,6 +958,9 @@ void MainComponent::resized()
     auto d = b.removeFromRight (juce::jmax (360, getWidth() * 36 / 100)).reduced (16, 12);
     auto strip = b.removeFromTop (40).reduced (8, 6);
     view.setBounds (strip.removeFromLeft (220));
+    channel.setBounds (strip.removeFromRight (74));
+    strip.removeFromRight (6);
+    port.setBounds (strip.removeFromRight (210));
     count.setBounds (strip.withTrimmedLeft (8));
     table.setBounds (b);
     grid.setBounds (b);
@@ -851,7 +978,9 @@ void MainComponent::resized()
     subtitle.setBounds (d.removeFromTop (subtitleHeight (d.getWidth())));
     if (mode == Mode::view)
     {
-        tagsLabel.setBounds (d.removeFromTop (20));
+        auto labels = d.removeFromTop (20);
+        favorite.setBounds (labels.removeFromRight (92));
+        tagsLabel.setBounds (labels);
         tags.setBounds (d.removeFromTop (27));
         d.removeFromTop (4);
         notesLabel.setBounds (d.removeFromTop (20));

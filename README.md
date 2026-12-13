@@ -4,7 +4,7 @@ A macOS librarian for the Moog One, with a live editor planned.
 
 The Moog One exchanges data by USB stick. OneLib reads its exports, either a whole User Space (`.m1u`) or single presets (`.m1p`), so you can search, tag and compare presets, see your Performance Sets, and edit copies to export back to a stick.
 
-**Status:** early. Reading, editing and exporting files works. Loading an edited file back into a Moog One has **not been tested yet**.
+**Status:** early. Reading, editing and exporting files works. Loading an edited file back into a Moog One has **not been tested yet**, and neither has calling up presets over MIDI on a real One.
 
 ## Build
 
@@ -24,6 +24,19 @@ The app is in `build/OneLib_artefacts/Release/`. `tools/package.sh` builds it, r
 4. Select one preset to see its settings, or two to compare them.
 5. Edit a copy changes labels, mixer levels, filter cutoff and resonance, level and pan.
 6. Select presets and choose Export to write them to a folder or stick.
+
+### Audition presets over MIDI
+
+1. Connect the One by USB or a MIDI interface, and choose that port above the list. A port named Moog One is chosen by itself.
+2. Match the channel to MIDI In Channel in the One's settings.
+3. Load the same Performance Set on the One, then click a slot, or use the arrow keys to step through them. Filters apply, so you can step through only the basses.
+4. Press F to add or remove a favorite, and Space to call up the preset again.
+
+The One is sent a Program Change from 0 to 63 for slots A1 to H8 of the set it has loaded. Presets that aren't in that set can't be called up this way. Edits you haven't saved on the One are lost when the preset changes.
+
+### Add preset packs
+
+Drop the pack's folder on the window (unzip it first). The new presets are selected when it finishes, so Export writes just those to a stick for the One.
 
 Shortcuts: Cmd+F search, Cmd+I import, Cmd+E edit a copy, Cmd+S save the copy.
 

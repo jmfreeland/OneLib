@@ -3,6 +3,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Library.h"
+#include "MidiOut.h"
 
 struct OneLookAndFeel : juce::LookAndFeel_V4
 {
@@ -32,12 +33,13 @@ private:
 class SetGrid : public juce::Component
 {
 public:
-    struct Cell { juce::String id, name, category; bool present = false, matches = true; };
+    struct Cell { juce::String id, name, category; bool present = false, matches = true, favorite = false; };
     SetGrid();
     ~SetGrid() override;
     void setCells (std::vector<Cell>);                   // 64, A1 first
     void setSelected (const juce::StringArray& ids);
-    std::function<void (const juce::String& id, bool addToSelection)> onPick;
+    std::function<void (int slot, bool addToSelection)> onPick;
+    bool keyPressed (const juce::KeyPress&) override;    // arrows step through the matching presets
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -45,6 +47,7 @@ private:
     struct Pad;
     juce::Rectangle<int> cellBounds (int index) const;
     std::vector<std::unique_ptr<Pad>> pads;
+    int current = -1;                                    // the last slot picked
 };
 
 class MainComponent : public juce::Component,
@@ -89,8 +92,12 @@ private:
     juce::StringArray tableIds() const;
     juce::StringArray selectedIds() const;               // from the grid or the table, whichever is showing
     void selectionChanged();
+    void clearFilters();
     void updateGrid();
-    void pick (const juce::String& id, bool addToSelection);
+    void pick (int slot, bool addToSelection);
+    int liveSet() const;                                 // the set assumed to be loaded on the One, or -1
+    void audition (int slot = -1);                       // calls up the selected preset, at this slot if given
+    void refreshPorts();
     void selectIds (const juce::StringArray&);
     void showSelection();
     void setMode (Mode);
@@ -116,8 +123,12 @@ private:
     juce::Label count;
     SetGrid grid;
     int shownSet = -1;                                   // index into library.sets()
+    int lastSet = -1;
     juce::StringArray gridSelection;
-    juce::ToggleButton favorites { "Favorites" }, duplicates { "Duplicates" };
+    MidiOut midi;
+    juce::ComboBox port, channel;
+    bool quiet = false;                                  // selection is changing, but not by hand
+    juce::ToggleButton favorite { "Favorite" }, favorites { "Favorites" }, duplicates { "Duplicates" };
     juce::TextButton importBtn { "Import..." }, exportBtn { "Export..." }, removeBtn { "Remove" };
     juce::TableListBox table { {}, this };
     juce::Label hint, title, subtitle, status;

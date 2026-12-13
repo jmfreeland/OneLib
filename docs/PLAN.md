@@ -24,6 +24,8 @@ Built as a native JUCE app, like LARP 300. The window is a plain component, so a
 - [x] Standalone macOS app
 - [x] Import a whole User Space (`.m1u`), tested with a real export of 395 presets
 - [x] Show Performance Sets as a grid of banks and slots
+- [x] Call up Performance Set slots over MIDI, tested with a virtual MIDI port
+- [ ] Confirm on the One that Program Change 0-63 is A1 to H8
 - [ ] **Hardware test** (below)
 
 ### Hardware test
@@ -51,7 +53,6 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - Send NRPNs over MIDI
 - Map file values to NRPN values by moving one control at a time and comparing exports
 - Follow knob movements, with the One's MIDI Control Output set to NRPN
-- Audition presets by Program and Bank change, which the manual mentions for Performance Sets
 
 ## Phase 4: Extras
 
@@ -64,4 +65,5 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - What has changed in the NRPN list since the 2019 manual?
 - Which value wins when a parameter and its `knobs/` copy disagree?
 - How are accented characters stored in names?
-- How do bank and program numbers map to Performance Set slots?
+- Does Bank Select change the Performance Set? Owners report that Program Change 0-63 picks a slot in the current one
+- Are changes made by NRPN kept when a preset is saved on the One? One forum post says most are not, in some firmware
