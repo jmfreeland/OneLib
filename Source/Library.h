@@ -68,6 +68,9 @@ public:
     void remove (const juce::String& id);                                       // moves the file to the Trash
     juce::StringArray exportTo (const juce::StringArray& ids, const juce::File& folder) const; // never overwrites
 
+    // Writes each new set that has presets in it as a .m1f file, numbered from firstNumber. Never overwrites.
+    juce::StringArray exportSets (const juce::File& folder, int firstNumber) const;
+
     bool useTrash = true;                                                       // tests: delete instead
 
 private:

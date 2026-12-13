@@ -16,6 +16,22 @@ An SQLite 3 database. Seen from UI version 2.0.8.
 
 An `.m1p` file is nine `/meta/...` lines followed by `data`. Rebuilding them this way matched 100 of 100 files exported by the One itself.
 
+## `.m1f` Performance Set
+
+One Performance Set, as the One exports it. Read from two files exported by firmware 1.8.2; rewriting their data with `Source/SetFile.cpp`'s layout matches them byte for byte apart from preset ids.
+
+```
+[ [setNumber, order, "Apr 19 2008 21:45", name, notes, [[setNumber, bank 1-8, preset 1-8, presetId], ...]],
+  [[presetId, "<the .m1p text>"], ...],
+  1 ]
+```
+
+- Pretty-printed JSON, two-space indent, CRLF line ends, no newline at the end
+- The date is the One's own clock, in the form of C's `__DATE__ __TIME__`
+- Slots are listed bank by bank. A preset used in two slots is stored once; one file had 64 slots and 62 presets
+- `presetId` is the preset's id in the One's database. Files written by OneLib number them from 1
+- Unknown: how the One treats `setNumber` on import, the longest name it accepts, and non-ASCII text
+
 ## `.m1p` preset
 
 Worked out from 395 presets in one User Space (`/p/version` 6, 9, 10 and 14) and two public samples. Items marked *inferred* have not been confirmed on hardware.

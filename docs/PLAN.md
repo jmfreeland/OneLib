@@ -45,7 +45,7 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - Swap or copy a synth layer between presets
 - Batch tagging and renaming
 - [x] Plan new Performance Sets by type of sound, and rearrange them
-- Write planned sets for the One. The format of a Performance Set export is still unknown; writing a whole User Space is possible but riskier, because it replaces everything on the One
+- [x] Write planned sets as `.m1f` Performance Set files (format in docs/FORMAT.md). Still to try on the One: does it import them, and as which set number?
 - Browse the effects presets stored in a User Space
 
 ## Phase 3: Live editor

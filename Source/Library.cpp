@@ -1,5 +1,6 @@
 #include "Library.h"
 #include "SetPlan.h"
+#include "SetFile.h"
 #include <juce_cryptography/juce_cryptography.h>
 
 namespace
@@ -352,6 +353,28 @@ juce::StringArray Library::exportTo (const juce::StringArray& ids, const juce::F
         // macOS can add a "._" companion on FAT/exFAT sticks; the One has no use for it.
         folder.getChildFile ("._" + target.getFileName()).deleteFile();
         written.add (target.getFileName());
+    }
+    return written;
+}
+
+juce::StringArray Library::exportSets (const juce::File& folder, int firstNumber) const
+{
+    if (! folder.isDirectory()) throw Error ("That folder is not available");
+    juce::StringArray written;
+    int number = firstNumber;
+    for (const auto& set : plannedSets)
+    {
+        if (set.slots.empty()) continue;
+        if (number > 128) throw Error ("The One holds 128 Performance Sets, so there is no room for more");
+        const auto text = setfile::write (set, number, juce::Time::getCurrentTime(),
+                                          [this] (const juce::String& id) { return readBytes (presetFile (id)); });
+        const auto base = "Set " + juce::String (number).paddedLeft ('0', 3) + " " + fileNameFor (set.name);
+        auto target = folder.getChildFile (base + ".m1f");
+        for (int n = 2; target.exists(); ++n) target = folder.getChildFile (base + " " + juce::String (n) + ".m1f");
+        writeBytes (target, text);
+        folder.getChildFile ("._" + target.getFileName()).deleteFile();
+        written.add (target.getFileName());
+        ++number;
     }
     return written;
 }

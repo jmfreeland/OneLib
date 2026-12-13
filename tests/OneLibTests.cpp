@@ -2,6 +2,7 @@
 // Optionally pass real .m1p files to check that each one survives a round trip byte for byte.
 #include "../Source/Library.h"
 #include "../Source/SetPlan.h"
+#include "../Source/SetFile.h"
 #include <iostream>
 #include <sqlite3.h>
 
@@ -178,6 +179,27 @@ int main (int argc, char** argv)
         { Library lib (root); lib.setPlan (plan); }
         Library lib (root);
         CHECK (lib.plan().size() == plan.size() && lib.plan()[0].name == "PADS" && lib.plan()[0].slots.size() == 64);
+    }
+    // Performance Set file
+    {
+        PerformanceSet set;
+        set.name = "PADS \"X\"";
+        set.slots[0] = { "a", "A" };
+        set.slots[9] = { "b", "B" };
+        set.slots[63] = { "a", "A" };                        // the same preset twice
+        const auto when = juce::Time (2008, 3, 5, 9, 7);
+        CHECK (setfile::stamp (when) == "Apr  5 2008 09:07");
+        const auto text = setfile::write (set, 2, when, [] (const juce::String& id) { return sample (id.toStdString()); });
+        const auto v = juce::JSON::parse (juce::String (text));
+        CHECK (v.isArray() && v.size() == 3 && (int) v[2] == 1);
+        const auto& head = v[0];
+        CHECK ((int) head[0] == 2 && head[3].toString() == set.name && head[5].size() == 3);
+        CHECK ((int) head[5][1][1] == 2 && (int) head[5][1][2] == 2 && (int) head[5][2][1] == 8 && (int) head[5][2][2] == 8);
+        CHECK ((int) head[5][2][3] == (int) head[5][0][3] && v[1].size() == 2);   // stored once
+        CHECK (v[1][0][1].toString().toStdString() == sample ("a"));
+        CHECK (text.find ("\r\n") != std::string::npos && text.find ('\n') == text.find ("\r\n") + 1 && text.back() == ']');
+        if (const char* out = std::getenv ("ONELIB_SETFILE_OUT"))
+            juce::File (out).replaceWithData (text.data(), text.size());
     }
     temp.deleteRecursively();
 
