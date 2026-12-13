@@ -9,10 +9,13 @@
 
 namespace setfile
 {
-// presetBytes returns the .m1p text for a library id. Presets used in more than one slot are stored once.
-// Throws whatever presetBytes throws.
+// A preset's id in the file, which should be its id on the One if it has one, and its .m1p text.
+struct Source { int id; std::string bytes; };
+
+// presetSource is called once for each library id in the set. Presets used in more than one slot are stored once.
+// Throws whatever presetSource throws.
 std::string write (const PerformanceSet&, int setNumber, juce::Time when,
-                   const std::function<std::string (const juce::String& id)>& presetBytes);
+                   const std::function<Source (const juce::String& id)>& presetSource);
 
 // "Apr 19 2008 21:45"
 juce::String stamp (juce::Time);

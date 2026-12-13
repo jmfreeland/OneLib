@@ -1,4 +1,5 @@
 #include "SetFile.h"
+#include <set>
 
 namespace setfile
 {
@@ -39,9 +40,10 @@ juce::String stamp (juce::Time t)
 }
 
 std::string write (const PerformanceSet& set, int setNumber, juce::Time when,
-                   const std::function<std::string (const juce::String&)>& presetBytes)
+                   const std::function<Source (const juce::String&)>& presetSource)
 {
     std::map<juce::String, int> numbered;                // library id -> id in this file
+    std::set<int> taken;
     std::vector<std::pair<int, std::string>> presets;
     struct Placed { int bank, preset, id; };
     std::vector<Placed> placed;
@@ -50,8 +52,10 @@ std::string write (const PerformanceSet& set, int setNumber, juce::Time when,
         auto it = numbered.find (slot.id);
         if (it == numbered.end())
         {
-            it = numbered.emplace (slot.id, (int) numbered.size() + 1).first;
-            presets.emplace_back (it->second, presetBytes (slot.id));
+            auto source = presetSource (slot.id);
+            while (! taken.insert (source.id).second) ++source.id;     // two presets must not share an id
+            it = numbered.emplace (slot.id, source.id).first;
+            presets.emplace_back (source.id, std::move (source.bytes));
         }
         placed.push_back ({ index / 8 + 1, index % 8 + 1, it->second });
     }

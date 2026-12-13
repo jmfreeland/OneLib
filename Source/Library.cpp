@@ -84,6 +84,7 @@ juce::var Entry::toVar() const
     o->setProperty ("formatVersion", formatVersion);
     o->setProperty ("favorite", favorite);
     o->setProperty ("thumbsDown", thumbsDown);
+    o->setProperty ("moogId", moogId);
     o->setProperty ("added", added.toMilliseconds());
     juce::Array<juce::var> t, s;
     for (const auto& tag : tags) t.add (tag);
@@ -116,6 +117,7 @@ std::optional<Entry> Entry::fromVar (const juce::var& v)
     e.formatVersion = v["formatVersion"];
     e.favorite = v["favorite"];
     e.thumbsDown = v["thumbsDown"];
+    e.moogId = (juce::int64) v["moogId"];
     e.added = juce::Time ((juce::int64) v["added"]);
     if (auto* t = v["tags"].getArray()) for (const auto& tag : *t) e.tags.add (tag.toString());
     if (auto* s = v["synths"].getArray())
@@ -246,9 +248,9 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
         {
             if (! f.hasFileExtension ("m1u")) { add (readBytes (f), f.getFileName()); continue; }
             if (result.sets) throw Error ("Import one User Space at a time");
-            result.sets = readUserSpace (f, [&] (const juce::String& name, const std::string& bytes) -> juce::String
+            result.sets = readUserSpace (f, [&] (const juce::String& name, const std::string& bytes, juce::int64 oneId) -> juce::String
             {
-                try { return add (bytes, f.getFileName()); }
+                try { const auto id = add (bytes, f.getFileName()); result.oneIds.emplace (id, oneId); return id; }
                 catch (const std::exception& e) { result.failed.emplace_back (name, e.what()); return {}; }
             }, advance);
         }
@@ -260,7 +262,13 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
 void Library::commit (const Import& import)
 {
     for (const auto& e : import.added) items.emplace (e.id, e);
-    if (import.sets) { performanceSets = *import.sets; indexSlots(); }
+    if (import.sets)
+    {
+        performanceSets = *import.sets;
+        indexSlots();
+        for (auto& [id, e] : items) e.moogId = 0;                  // only presets in this User Space are on the One
+        for (const auto& [id, one] : import.oneIds) if (const auto it = items.find (id); it != items.end()) it->second.moogId = one;
+    }
     if (import.sets || ! import.added.empty()) save();
 }
 
@@ -357,17 +365,27 @@ juce::StringArray Library::exportTo (const juce::StringArray& ids, const juce::F
     return written;
 }
 
-juce::StringArray Library::exportSets (const juce::File& folder, int firstNumber) const
+juce::StringArray Library::exportSets (const juce::File& folder, int firstNumber, int onlyIndex) const
 {
     if (! folder.isDirectory()) throw Error ("That folder is not available");
     juce::StringArray written;
     int number = firstNumber;
-    for (const auto& set : plannedSets)
+    juce::int64 fresh = 0;                               // ids for presets that are not on the One yet
+    for (const auto& [id, e] : items) fresh = juce::jmax (fresh, e.moogId);
+    std::map<juce::String, juce::int64> given;
+    for (int index = 0; index < (int) plannedSets.size(); ++index)
     {
-        if (set.slots.empty()) continue;
+        const auto& set = plannedSets[(size_t) index];
+        if (set.slots.empty() || (onlyIndex >= 0 && index != onlyIndex)) continue;
         if (number > 128) throw Error ("The One holds 128 Performance Sets, so there is no room for more");
         const auto text = setfile::write (set, number, juce::Time::getCurrentTime(),
-                                          [this] (const juce::String& id) { return readBytes (presetFile (id)); });
+                                          [&] (const juce::String& id) -> setfile::Source
+                                          {
+                                              const auto* e = find (id);
+                                              juce::int64 one = e != nullptr ? e->moogId : 0;
+                                              if (one <= 0) one = given.emplace (id, ++fresh).first->second;
+                                              return { (int) one, readBytes (presetFile (id)) };
+                                          });
         const auto base = "Set " + juce::String (number).paddedLeft ('0', 3) + " " + fileNameFor (set.name);
         auto target = folder.getChildFile (base + ".m1f");
         for (int n = 2; target.exists(); ++n) target = folder.getChildFile (base + " " + juce::String (n) + ".m1f");

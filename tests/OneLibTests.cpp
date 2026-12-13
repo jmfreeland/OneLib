@@ -133,6 +133,7 @@ int main (int argc, char** argv)
         const auto& e = lib.entries().begin()->second;
         CHECK (e.name == "PAD" && e.category == "KEYS" && e.mood == "DARK" && e.comment == "Say \"hi\"\n");
         CHECK (lib.slotsOf (e.id) == juce::StringArray ("A1", "H8"));
+        CHECK (e.moogId == 7);                               // the One's own id is kept
         auto stopped = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, {}, [] (double p) { return p <= 0.0; });
         CHECK (stopped.cancelled && ! stopped.sets);
         const auto junk = temp.getChildFile ("junk.m1u");
@@ -189,13 +190,14 @@ int main (int argc, char** argv)
         set.slots[63] = { "a", "A" };                        // the same preset twice
         const auto when = juce::Time (2008, 3, 5, 9, 7);
         CHECK (setfile::stamp (when) == "Apr  5 2008 09:07");
-        const auto text = setfile::write (set, 2, when, [] (const juce::String& id) { return sample (id.toStdString()); });
+        const auto text = setfile::write (set, 2, when, [] (const juce::String& id) -> setfile::Source { return { id == "a" ? 386 : 12, sample (id.toStdString()) }; });
         const auto v = juce::JSON::parse (juce::String (text));
         CHECK (v.isArray() && v.size() == 3 && (int) v[2] == 1);
         const auto& head = v[0];
         CHECK ((int) head[0] == 2 && head[3].toString() == set.name && head[5].size() == 3);
         CHECK ((int) head[5][1][1] == 2 && (int) head[5][1][2] == 2 && (int) head[5][2][1] == 8 && (int) head[5][2][2] == 8);
         CHECK ((int) head[5][2][3] == (int) head[5][0][3] && v[1].size() == 2);   // stored once
+        CHECK ((int) head[5][0][3] == 386 && (int) head[5][1][3] == 12 && (int) v[1][0][0] == 386);   // ids from the One are kept
         CHECK (v[1][0][1].toString().toStdString() == sample ("a"));
         CHECK (text.find ("\r\n") != std::string::npos && text.find ('\n') == text.find ("\r\n") + 1 && text.back() == ']');
         if (const char* out = std::getenv ("ONELIB_SETFILE_OUT"))

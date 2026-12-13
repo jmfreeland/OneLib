@@ -19,6 +19,7 @@ struct Entry
     juce::StringArray tags;
     bool favorite = false;
     bool thumbsDown = false;                 // marked for removal from a Performance Set
+    juce::int64 moogId = 0;                  // the preset's id on the One, from the last User Space read; 0 if not known
     juce::Time added;
 
     juce::String synthNames() const;         // enabled synths, comma separated
@@ -36,6 +37,7 @@ public:
         std::vector<Entry> added;
         std::vector<std::pair<juce::String, juce::String>> failed;   // file, reason
         std::optional<std::vector<PerformanceSet>> sets;             // present if a User Space was read
+        std::map<juce::String, juce::int64> oneIds;                  // library id -> id on the One, from that User Space
         bool cancelled = false;
     };
 
@@ -68,8 +70,9 @@ public:
     void remove (const juce::String& id);                                       // moves the file to the Trash
     juce::StringArray exportTo (const juce::StringArray& ids, const juce::File& folder) const; // never overwrites
 
-    // Writes each new set that has presets in it as a .m1f file, numbered from firstNumber. Never overwrites.
-    juce::StringArray exportSets (const juce::File& folder, int firstNumber) const;
+    // Writes each new set that has presets in it as a .m1f file, numbered from firstNumber, or only the one at
+    // onlyIndex in plan(). Presets keep their id on the One where it is known. Never overwrites.
+    juce::StringArray exportSets (const juce::File& folder, int firstNumber, int onlyIndex = -1) const;
 
     bool useTrash = true;                                                       // tests: delete instead
 

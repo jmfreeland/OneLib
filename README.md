@@ -36,7 +36,7 @@ The One is sent a Program Change from 0 to 63 for slots A1 to H8 of the set it h
 
 ### Plan new Performance Sets
 
-Choose Make new sets by sound in the menu above the list. OneLib sorts the library into sets such as Pads, Basses and Leads, using the One's categories and, where those don't say, the preset's name. Similar moods sit next to each other. The last set follows your favorites. Choose Export the new sets in the same menu to write each one as a Performance Set file (`.m1f`), numbered after the sets you already have. Import them from a USB stick on the One. This has not been tried on a One yet.
+Choose Make new sets by sound in the menu above the list. OneLib sorts the library into sets such as Pads, Basses and Leads, using the One's categories and, where those don't say, the preset's name. Similar moods sit next to each other. The last set follows your favorites. Choose Export only the open new set, or Export all the new sets, in the same menu to write each one as a Performance Set file (`.m1f`), numbered after the sets you already have. Import them from a USB stick on the One. Import your User Space into OneLib again first, so the files can carry the One's own preset ids. Try one set first: an earlier version made the One import every preset as a copy.
 
 Drag a preset to another slot to swap them, or right-click it to move it to another set. The menu also offers to add presets that aren't in a new set yet, such as a pack you just imported.
 

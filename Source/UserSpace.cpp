@@ -97,7 +97,7 @@ PerformanceSet PerformanceSet::fromVar (const juce::var& v)
 }
 
 std::vector<PerformanceSet> readUserSpace (const juce::File& file,
-                                           const std::function<juce::String (const juce::String&, const std::string&)>& addPreset,
+                                           const std::function<juce::String (const juce::String&, const std::string&, juce::int64)>& addPreset,
                                            const std::function<bool (double)>& onProgress)
 {
     Database db (file);
@@ -124,7 +124,7 @@ std::vector<PerformanceSet> readUserSpace (const juce::File& file,
         add ("synth3name", column (s, 5));
         bytes += column (s, 6);
         const auto name = stringColumn (s, 1);
-        presets[id] = { addPreset (name, bytes), name };
+        presets[id] = { addPreset (name, bytes, id), name };
     });
 
     std::vector<PerformanceSet> sets;

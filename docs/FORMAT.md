@@ -29,7 +29,7 @@ One Performance Set, as the One exports it. Read from two files exported by firm
 - Pretty-printed JSON, two-space indent, CRLF line ends, no newline at the end
 - The date is the One's own clock, in the form of C's `__DATE__ __TIME__`
 - Slots are listed bank by bank. A preset used in two slots is stored once; one file had 64 slots and 62 presets
-- `presetId` is the preset's id in the One's database. Files written by OneLib number them from 1
+- `presetId` is the preset's id in the One's database. OneLib keeps those ids from the User Space it read and gives presets the One doesn't have ids above the highest one. The first files OneLib wrote numbered them from 1, and the One imported every preset as a copy named "... COPY 1". Whether the matching ids stop that is not yet known
 - Unknown: how the One treats `setNumber` on import, the longest name it accepts, and non-ASCII text
 
 ## `.m1p` preset
