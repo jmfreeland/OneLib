@@ -29,6 +29,17 @@ private:
     bool two = false;
 };
 
+// Counts for the whole library, shown while no preset is selected.
+class StatsPanel : public juce::Component
+{
+public:
+    void set (Library::Stats s) { stats = std::move (s); repaint(); }
+    void paint (juce::Graphics&) override;
+
+private:
+    Library::Stats stats;
+};
+
 // One Performance Set: banks A-H down, presets 1-8 across.
 class SetGrid : public juce::Component, public juce::DragAndDropContainer
 {
@@ -135,6 +146,7 @@ private:
     juce::ComboBox category, mood, view;
     juce::Label count;
     SetGrid grid;
+    StatsPanel summary;
     int shownSet = -1;                                   // index into library.sets(), or planBase + index into library.plan()
     int lastSet = -1;
     juce::StringArray gridSelection;

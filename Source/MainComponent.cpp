@@ -221,6 +221,85 @@ juce::Rectangle<int> SetGrid::cellBounds (int i) const
     return { area.getX() + x0, area.getY() + y0, x1 - x0, y1 - y0 };
 }
 
+void StatsPanel::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds();
+    const int row = 22, labelWidth = 104, countWidth = 40;
+    g.setColour (text);
+    g.setFont (font (22.0f, true));
+    g.drawText (juce::String (stats.presets) + (stats.presets == 1 ? " preset" : " presets"), r.removeFromTop (34), juce::Justification::centredLeft);
+
+    const auto heading = [&] (const juce::String& t)
+    {
+        r.removeFromTop (12);
+        g.setColour (amber);
+        g.setFont (font (11.0f, true));
+        g.drawText (t, r.removeFromTop (20), juce::Justification::centredLeft);
+    };
+    const auto entry = [&] (const juce::String& label, const juce::String& value)
+    {
+        auto a = r.removeFromTop (row);
+        g.setColour (muted);
+        g.setFont (font (12.5f));
+        g.drawText (label, a, juce::Justification::centredLeft);
+        g.setColour (text);
+        g.drawText (value, a, juce::Justification::centredRight);
+    };
+    // One measure, so one hue. The count is printed at the end of each bar, so there is no axis or legend.
+    const auto bars = [&] (const std::vector<std::pair<juce::String, int>>& rows)
+    {
+        int most = 1;
+        for (const auto& [name, n] : rows) most = juce::jmax (most, n);
+        for (const auto& [name, n] : rows)
+        {
+            auto a = r.removeFromTop (row);
+            g.setColour (muted);
+            g.setFont (font (12.0f));
+            g.drawText (name, a.removeFromLeft (labelWidth), juce::Justification::centredLeft);
+            g.setColour (text);
+            g.setFont (font (12.5f));
+            g.drawText (juce::String (n), a.removeFromRight (countWidth), juce::Justification::centredRight);
+            auto track = a.withSizeKeepingCentre (a.getWidth() - 8, 6).toFloat();
+            g.setColour (line.withAlpha (0.6f));
+            g.fillRoundedRectangle (track, 3.0f);
+            g.setColour (amber);
+            g.fillRoundedRectangle (track.withWidth (juce::jmax (4.0f, track.getWidth() * (float) n / (float) most)), 3.0f);
+        }
+    };
+
+    if (! stats.types.empty()) { heading ("TYPE"); bars (stats.types); }
+
+    // Leave room for the sets and marks below; the smaller categories fold into one line
+    const int below = 12 + 20 + row * 4 + 12 + 20 + row * 4 + 6;
+    const int fits = juce::jmax (3, (r.getHeight() - below) / row - 1);
+    if (! stats.categories.empty())
+    {
+        heading ("CATEGORY");
+        auto shown = stats.categories;
+        int more = 0;
+        if ((int) shown.size() > fits) { more = (int) shown.size() - fits; shown.resize ((size_t) fits); }
+        bars (shown);
+        if (more > 0)
+        {
+            g.setColour (muted);
+            g.setFont (font (11.5f));
+            g.drawText ("and " + juce::String (more) + " more", r.removeFromTop (row), juce::Justification::centredLeft);
+        }
+    }
+
+    heading ("ON THE ONE");
+    entry ("Performance Sets", juce::String (stats.setsUsed));
+    entry ("Slots filled", juce::String (stats.slotsFilled) + " of " + juce::String (stats.setsUsed * PerformanceSet::numSlots));
+    entry ("Presets in no set", juce::String (stats.presets - stats.inSets));
+    if (stats.planned > 0) entry ("New sets planned", juce::String (stats.planned));
+
+    heading ("MARKS");
+    entry ("Favorites", juce::String (stats.favorites));
+    entry ("Thumbs down", juce::String (stats.thumbsDown));
+    entry ("Tagged", juce::String (stats.tagged));
+    entry ("Share a sound with another", juce::String (stats.sameSound));
+}
+
 void SetGrid::resized() { for (int i = 0; i < (int) pads.size(); ++i) pads[(size_t) i]->setBounds (cellBounds (i)); }
 
 void SetGrid::paint (juce::Graphics& g)
@@ -301,7 +380,7 @@ MainComponent::MainComponent (Library& l)
 
     for (auto* c : std::initializer_list<juce::Component*> { &search, &category, &mood, &favorites, &duplicates, &importBtn, &exportBtn,
              &removeBtn, &table, &hint, &title, &subtitle, &status, &editBtn, &saveBtn, &cancelBtn, &tagsLabel, &notesLabel, &tags, &notes,
-             &rows, &editor, &view, &count, &grid, &port, &channel, &selectSetBtn, &favorite, &thumbsDown })
+             &rows, &editor, &view, &count, &grid, &summary, &port, &channel, &selectSetBtn, &favorite, &thumbsDown })
         addAndMakeVisible (c);
 
     search.setTextToShowWhenEmpty ("Search names, tags, notes and synths", muted);
@@ -524,6 +603,8 @@ void MainComponent::refilter()
     hint.setText (library.entries().empty()
                       ? "Your library is empty.\n\nOn the Moog One, export All Data (User Space) to a USB stick.\nThen drop the file here, or choose Import."
                       : "No presets match.", juce::dontSendNotification);
+    summary.set (library.stats());
+    summary.setVisible (mode == Mode::empty && ! library.entries().empty());
     const int total = (int) library.entries().size(), shown = (int) visible.size();
     count.setText (total == shown ? plural (total, "preset") : juce::String (shown) + " of " + plural (total, "preset"), juce::dontSendNotification);
     updateGrid();
@@ -871,6 +952,7 @@ void MainComponent::showSelection()
         {
             title.setText (ids.isEmpty() ? juce::String() : plural (ids.size(), "preset") + " selected", juce::dontSendNotification);
             subtitle.setText (ids.isEmpty() ? "Select a preset to see its settings, or two to compare them." : "", juce::dontSendNotification);
+            summary.set (library.stats());
             setMode (Mode::empty);
         }
     });
@@ -882,6 +964,7 @@ void MainComponent::setMode (Mode m)
     for (auto* c : std::initializer_list<juce::Component*> { &editBtn, &favorite, &thumbsDown, &tagsLabel, &tags, &notesLabel, &notes }) c->setVisible (m == Mode::view);
     for (auto* c : std::initializer_list<juce::Component*> { &saveBtn, &cancelBtn, &editor }) c->setVisible (m == Mode::edit);
     rows.setVisible (m == Mode::view || m == Mode::compare);
+    summary.setVisible (m == Mode::empty && ! library.entries().empty());
     if (m != Mode::edit) { fields.clear(); editor.clear(); }
     resized();
 }
@@ -1213,6 +1296,7 @@ void MainComponent::resized()
     }
     title.setBounds (top);
     subtitle.setBounds (d.removeFromTop (subtitleHeight (d.getWidth())));
+    summary.setBounds (d.withTrimmedTop (4));
     if (mode == Mode::view)
     {
         auto labels = d.removeFromTop (20);

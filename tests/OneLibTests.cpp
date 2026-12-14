@@ -118,7 +118,7 @@ int main (int argc, char** argv)
             "CREATE TABLE sets (setNumber INTEGER, bankNumber INTEGER, presetNumber INTEGER, presetId INTEGER);"
             "CREATE TABLE set_descriptions (setNumber INTEGER, ordinal INTEGER, timestamp TEXT, name TEXT, comment TEXT);"
             "INSERT INTO presets VALUES (7, 'PAD', 'Say \"hi\"' || char(10), 'INIT', 'INIT', 'INIT', '" + data + "'), (9, 'BAD', '', '', '', '', 'junk');"
-            "INSERT INTO tags VALUES (1, 'category', 'KEYS'), (2, 'mood', 'DARK'); INSERT INTO preset_tags VALUES (7, 1), (7, 2);"
+            "INSERT INTO tags VALUES (1, 'category', 'KEYS'), (2, 'mood', 'DARK'), (3, 'type', 'MULTI'); INSERT INTO preset_tags VALUES (7, 1), (7, 2), (7, 3);"
             "INSERT INTO set_descriptions VALUES (1, 1, '2007-11-27T19:31:34.909Z', 'LIVE', ''); INSERT INTO sets VALUES (1, 1, 1, 7), (1, 8, 8, 7), (1, 9, 1, 7), (1, 2, 1, 99);";
         CHECK (sqlite3_exec (db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
         sqlite3_close (db);
@@ -134,6 +134,12 @@ int main (int argc, char** argv)
         const auto& e = lib.entries().begin()->second;
         CHECK (e.name == "PAD" && e.category == "KEYS" && e.mood == "DARK" && e.comment == "Say \"hi\"\n");
         CHECK (lib.slotsOf (e.id) == juce::StringArray ("A1", "H8"));
+        {
+            const auto st = lib.stats();
+            CHECK (st.presets == 1 && st.setsUsed == 1 && st.slotsFilled == 2 && st.inSets == 1 && st.sameSound == 0 && st.planned == 0);
+            CHECK (st.types.size() == 1 && st.types[0] == std::make_pair (juce::String ("MULTI"), 1));
+            CHECK (st.categories.size() == 1 && st.categories[0].first == "KEYS");
+        }
         {
             // Adding a set writes a copy and leaves the original alone
             PerformanceSet more;

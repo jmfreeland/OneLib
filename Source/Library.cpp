@@ -4,7 +4,7 @@
 
 namespace
 {
-constexpr int indexVersion = 2;              // raise when makeEntry reads presets differently
+constexpr int indexVersion = 3;              // raise when makeEntry reads presets differently
 
 juce::String hashOf (const std::string& bytes) { return juce::SHA256 (bytes.data(), bytes.size()).toHexString().substring (0, 20); }
 
@@ -26,6 +26,7 @@ Entry makeEntry (const m1p::Preset& p, const juce::String& id)
     Entry e;
     e.id = id;
     e.name = p.text ("/meta/name");
+    e.type = p.text ("/meta/type");
     e.category = p.text ("/meta/category");
     e.mood = p.text ("/meta/mood");
     e.group = p.text ("/meta/group");
@@ -77,7 +78,7 @@ juce::var Entry::toVar() const
     auto* o = new juce::DynamicObject();
     const juce::var v (o);
     for (auto& [key, value] : std::initializer_list<std::pair<const char*, juce::String>> {
-             { "id", id }, { "name", name }, { "category", category }, { "mood", mood }, { "group", group },
+             { "id", id }, { "name", name }, { "type", type }, { "category", category }, { "mood", mood }, { "group", group },
              { "comment", comment }, { "source", source }, { "editedFrom", editedFrom }, { "notes", notes }, { "sound", sound } })
         o->setProperty (key, value);
     o->setProperty ("formatVersion", formatVersion);
@@ -104,6 +105,7 @@ std::optional<Entry> Entry::fromVar (const juce::var& v)
     e.id = v["id"].toString();
     if (e.id.length() != 20 || ! e.id.containsOnly ("0123456789abcdef")) return std::nullopt;
     e.name = v["name"].toString();
+    e.type = v["type"].toString();
     e.category = v["category"].toString();
     e.mood = v["mood"].toString();
     e.group = v["group"].toString();
@@ -152,6 +154,7 @@ Library::Library (juce::File r) : root (std::move (r))
                         const auto fresh = makeEntry (preset (e->id), e->id);
                         e->synths = fresh.synths;
                         e->sound = fresh.sound;
+                        e->type = fresh.type;
                     }
                     catch (const Error&) {}
                 items.emplace (e->id, *e);
@@ -270,6 +273,32 @@ void Library::indexSlots()
     for (const auto& set : performanceSets)
         for (const auto& [index, slot] : set.slots)
             slots[slot.id].add ((inUse > 1 ? juce::String (set.number) + ":" : juce::String()) + PerformanceSet::slotName (index));
+}
+
+Library::Stats Library::stats() const
+{
+    Stats s;
+    s.presets = (int) items.size();
+    std::map<juce::String, int> sounds, types, categories;
+    for (const auto& [id, e] : items) ++sounds[e.sound];
+    for (const auto& [id, e] : items)
+    {
+        s.favorites += e.favorite;
+        s.thumbsDown += e.thumbsDown;
+        s.tagged += ! e.tags.isEmpty();
+        s.sameSound += sounds[e.sound] > 1;
+        s.inSets += slots.count (id) > 0;
+        ++types[e.type.isEmpty() ? juce::String ("UNKNOWN") : e.type];
+        ++categories[e.category.isEmpty() ? juce::String ("NONE") : e.category];
+    }
+    for (const auto& set : performanceSets) if (! set.slots.empty()) { ++s.setsUsed; s.slotsFilled += (int) set.slots.size(); }
+    for (const auto& set : plannedSets) s.planned += ! set.slots.empty();
+    for (const char* t : { "SINGLE", "MULTI", "LAYER", "SPLIT" })
+        if (const auto it = types.find (t); it != types.end()) { s.types.emplace_back (t, it->second); types.erase (it); }
+    for (const auto& [t, n] : types) s.types.emplace_back (t, n);
+    for (const auto& [c, n] : categories) s.categories.emplace_back (c, n);
+    std::stable_sort (s.categories.begin(), s.categories.end(), [] (const auto& a, const auto& b) { return a.second > b.second; });
+    return s;
 }
 
 juce::StringArray Library::slotsOf (const juce::String& id) const

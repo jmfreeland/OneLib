@@ -13,6 +13,7 @@ struct Entry
     struct Synth { juce::String name; bool enabled = false; };
 
     juce::String id, name, category, mood, group, comment, source, editedFrom, notes;
+    juce::String type;                       // SINGLE, MULTI, LAYER or SPLIT
     juce::String sound;                      // equal for presets that differ only in name and labels
     int formatVersion = 0;
     std::array<Synth, 3> synths;
@@ -30,6 +31,15 @@ class Library
 {
 public:
     using Error = m1p::Error;
+    struct Stats
+    {
+        int presets = 0, favorites = 0, thumbsDown = 0, tagged = 0;
+        int sameSound = 0;                                           // presets that share their sound with another
+        int inSets = 0, setsUsed = 0, slotsFilled = 0, planned = 0;  // on the One, and new sets
+        std::vector<std::pair<juce::String, int>> types, categories; // types in the One's order, categories by count
+    };
+    Stats stats() const;
+
     struct Import
     {
         int found = 0, alreadyHad = 0;
