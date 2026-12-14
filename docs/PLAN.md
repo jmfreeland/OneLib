@@ -45,7 +45,7 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - Swap or copy a synth layer between presets
 - Batch tagging and renaming
 - [x] Plan new Performance Sets by type of sound, and rearrange them
-- [x] Write the planned sets into a copy of a User Space (`.m1f` files don't work: the One imports every preset in them as a copy). Not yet tried on the One
+- [x] Write the planned sets into a copy of a User Space (`.m1f` files don't work: the One imports every preset in them as a copy). Loaded on a Moog One (firmware 1.8.2) with the new sets and added presets, and it worked
 - Browse the effects presets stored in a User Space
 
 ## Phase 3: Live editor
