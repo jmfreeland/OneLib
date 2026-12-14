@@ -187,6 +187,7 @@ AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy
 
         for (const auto& set : sets)
         {
+            added.numbers.push_back (0);
             std::vector<std::pair<int, int>> found;                        // slot, preset id
             for (const auto& [index, slot] : set.slots)
                 if (const auto id = resolve (slot)) found.emplace_back (index, *id);
@@ -198,6 +199,7 @@ AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy
             for (const auto& [index, id] : found)
                 insert ("INSERT INTO sets (setNumber, bankNumber, presetNumber, presetId) VALUES (?, ?, ?, ?)",
                         { setNumber, index / 8 + 1, index % 8 + 1, id });
+            added.numbers.back() = setNumber;
             ++added.sets;
             added.slots += (int) found.size();
             added.names.add ("Set " + juce::String (setNumber) + ": " + set.name);
@@ -261,6 +263,7 @@ juce::var PerformanceSet::toVar() const
     auto* o = new juce::DynamicObject();
     const juce::var v (o);
     o->setProperty ("number", number);
+    o->setProperty ("onOne", onOne);
     o->setProperty ("name", name);
     o->setProperty ("notes", notes);
     juce::Array<juce::var> list;
@@ -280,6 +283,7 @@ PerformanceSet PerformanceSet::fromVar (const juce::var& v)
 {
     PerformanceSet s;
     s.number = v["number"];
+    s.onOne = v["onOne"];
     s.name = v["name"].toString();
     s.notes = v["notes"].toString();
     if (auto* list = v["slots"].getArray())

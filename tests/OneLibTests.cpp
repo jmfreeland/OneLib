@@ -193,6 +193,11 @@ int main (int argc, char** argv)
             const auto target = temp.getChildFile ("Chosen name");                                       // no extension given
             const auto first = lib.writeUserSpaceWithPlan (file, target, added);
             CHECK (first.getFileName() == "Chosen name.m1u" && first.existsAsFile() && added.sets == 2);
+            CHECK (added.numbers == std::vector<int> ({ 2, 3 }) && lib.plan()[0].onOne == 2 && lib.plan()[1].onOne == 3);   // remembered, so presets can be called up
+            {
+                Library again2 (lib2);
+                CHECK (again2.plan()[0].onOne == 2);                                                             // and kept
+            }
             CHECK (added.presetsAdded == 1 && added.clashes == 0 && added.missing == 0 && added.checks >= 8);
             const auto size = first.getSize();
             first.replaceWithText ("old");
@@ -219,6 +224,23 @@ int main (int argc, char** argv)
             const auto result = addSetsToUserSpace (file, clashCopy, { clash }, juce::Time::getCurrentTime(),
                                                     [&] (const juce::String& id) { return lib.preset (id).serialize(); });
             CHECK (result.clashes == 1 && result.slots == 1 && result.presetsAdded == 0);
+            auto moved = lib.plan();
+            moved[0].slots.erase (1);                                                                          // changing a set means it is no longer what was written
+            lib.setPlan (moved);
+            CHECK (lib.plan()[0].onOne == 0 && lib.plan()[1].onOne == 3);
+            {
+                // Reading the written User Space back tells a library which of its new sets are on the One
+                const auto root3 = temp.getChildFile ("lib3");
+                Library lib3 (root3);
+                lib3.commit (Library::prepareImport (lib3.presetsDir(), { file.getFullPathName() }, lib3.ids()));
+                PerformanceSet fav3;
+                fav3.name = setplan::favoritesName;
+                fav3.slots[0] = { e.id, "PAD" };
+                lib3.setPlan ({ fav3 });
+                CHECK (lib3.plan()[0].onOne == 0);
+                lib3.commit (Library::prepareImport (lib3.presetsDir(), { first.getFullPathName() }, lib3.ids()));
+                CHECK (lib3.plan()[0].onOne == 3 && lib3.sets().size() == 3);
+            }
         }
         auto stopped = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, {}, [] (double p) { return p <= 0.0; });
         CHECK (stopped.cancelled && ! stopped.sets);

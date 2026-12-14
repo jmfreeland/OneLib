@@ -13,6 +13,7 @@ struct PerformanceSet
     struct Slot { juce::String id, name; };              // id in the OneLib library
 
     int number = 0;
+    int onOne = 0;                                       // a new set's number on the One, once written into a User Space; 0 if not
     juce::String name, notes;
     std::map<int, Slot> slots;                           // 0 = A1 ... 63 = H8
 
@@ -21,7 +22,12 @@ struct PerformanceSet
     static PerformanceSet fromVar (const juce::var&);
 };
 
-struct AddedSets { int sets = 0, slots = 0, missing = 0, presetsAdded = 0, clashes = 0, checks = 0; juce::StringArray names; };
+struct AddedSets
+{
+    int sets = 0, slots = 0, missing = 0, presetsAdded = 0, clashes = 0, checks = 0;
+    juce::StringArray names;
+    std::vector<int> numbers;                            // for each set given: its number in the copy, or 0 if it was left out
+};
 
 // Writes a copy of a User Space with more Performance Sets in it, numbered after the ones it has. The presets
 // are found in the copy by name, which the One keeps unique. Sets with nothing to put in them are left out. The original is

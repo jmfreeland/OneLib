@@ -125,6 +125,7 @@ private:
     bool showingPlan() const { return shownSet >= planBase; }
     void viewChosen();
     void planMenu (int slot);
+    int expectedSetNumber() const;                       // the set the One needs loaded for the preset just called up, or 0
     int liveSet() const;                                 // the set assumed to be loaded on the One, or -1
     void audition (int slot = -1);                       // calls up the selected preset, at this slot if given
     void refreshPorts();

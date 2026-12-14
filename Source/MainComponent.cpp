@@ -455,18 +455,18 @@ MainComponent::MainComponent (Library& l)
     selectSetBtn.onClick = [this]
     {
         const auto& sets = library.sets();
-        if (! juce::isPositiveAndBelow (shownSet, (int) sets.size())) return;
-        const int n = sets[(size_t) shownSet].number;
-        if (midi.selectSet (n)) { lastSet = shownSet; say ("Sent Bank Select (MSB 0, LSB " + juce::String (n - 1) + ") and Program Change 1. Did the One switch to Set " + juce::String (n) + "?"); }
+        const bool written = showingPlan() && shown() != nullptr && shown()->onOne > 0;     // a new set that is on the One now
+        if (! written && ! juce::isPositiveAndBelow (shownSet, (int) sets.size())) return;
+        const int n = written ? shown()->onOne : sets[(size_t) shownSet].number;
+        if (midi.selectSet (n)) { if (! written) lastSet = shownSet; say ("Sent Bank Select (MSB 0, LSB " + juce::String (n - 1) + ") and Program Change 1. Did the One switch to Set " + juce::String (n) + "?"); }
         else say ("The MIDI port is not connected", true);
     };
     midi.onPortsChanged = [this] { refreshPorts(); };
     midi.onSent = [this] (int slot, bool sent)
     {
-        const int s = liveSet();
+        const int n = expectedSetNumber();
         if (! sent) say ("The MIDI port is not connected", true);
-        else if (s >= 0) say ("Sent " + PerformanceSet::slotName (slot) + " to " + midi.chosen().name + ". The One needs Set "
-                              + juce::String (library.sets()[(size_t) s].number) + " loaded.");
+        else if (n > 0) say ("Sent " + PerformanceSet::slotName (slot) + " to " + midi.chosen().name + ". The One needs Set " + juce::String (n) + " loaded.");
     };
     summary.onScope = [this] { refreshSummary(); };
     refreshPorts();
@@ -672,7 +672,7 @@ void MainComponent::updateGrid()
     const auto* set = shown();
     const bool showing = set != nullptr;
     grid.setVisible (showing);
-    selectSetBtn.setVisible (showing && ! showingPlan());
+    selectSetBtn.setVisible (showing && (! showingPlan() || set->onOne > 0));
     table.setVisible (! showing);
     hint.setVisible (! showing && visible.empty());
     grid.editable = showingPlan();
@@ -829,7 +829,15 @@ void MainComponent::pick (int slot, bool addToSelection)
     else gridSelection.add (id);
     grid.setSelected (gridSelection);
     selectionChanged();
-    if (! addToSelection) audition (showingPlan() ? -1 : slot);   // new sets aren't on the One, so look the preset up
+    // A new set is on the One once it has been written into a User Space. Until then, look the preset up in the set that is loaded
+    if (! addToSelection) audition (showingPlan() && shown()->onOne == 0 ? -1 : slot);
+}
+
+int MainComponent::expectedSetNumber() const
+{
+    if (showingPlan() && shown() != nullptr && shown()->onOne > 0) return shown()->onOne;
+    const int s = liveSet();
+    return s >= 0 ? library.sets()[(size_t) s].number : 0;
 }
 
 int MainComponent::liveSet() const
@@ -848,6 +856,7 @@ void MainComponent::audition (int slot)
     if (slot < 0 && s >= 0)
         for (const auto& [index, where] : library.sets()[(size_t) s].slots) if (where.id == ids[0]) { slot = index; break; }
     if (slot >= 0) midi.callUp (slot);
+    else if (showingPlan()) say (library.find (ids[0])->name + " is in a new set that isn't on the One yet, so it can't be called up. Write the new sets into a User Space and load it on the One first");
     else say (library.find (ids[0])->name + (s < 0 ? juce::String (" is not in a Performance Set")
                                                    : " is not in Set " + juce::String (library.sets()[(size_t) s].number))
               + ", so it can't be called up over MIDI");

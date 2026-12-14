@@ -270,7 +270,21 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
 void Library::commit (const Import& import)
 {
     for (const auto& e : import.added) items.emplace (e.id, e);
-    if (import.sets) { performanceSets = *import.sets; userSpaceIds = import.userSpaceIds; userSpaceFile = import.userSpaceFile; userSpacePath = import.userSpacePath; indexSlots(); }
+    if (import.sets) { performanceSets = *import.sets; userSpaceIds = import.userSpaceIds; userSpaceFile = import.userSpaceFile; userSpacePath = import.userSpacePath; indexSlots();
+        // A new set that came back in this User Space, under the same name with the same presets, is on the One
+        for (auto& planned : plannedSets)
+        {
+            planned.onOne = 0;
+            if (planned.slots.empty()) continue;
+            for (const auto& real : performanceSets)
+            {
+                const bool same = real.name == planned.name && real.slots.size() == planned.slots.size()
+                                  && std::equal (real.slots.begin(), real.slots.end(), planned.slots.begin(),
+                                                 [] (const auto& a, const auto& b) { return a.first == b.first && a.second.id == b.second.id; });
+                if (same) { planned.onOne = real.number; break; }
+            }
+        }
+    }
     if (import.sets || ! import.added.empty()) save();
 }
 
@@ -323,6 +337,15 @@ juce::StringArray Library::slotsOf (const juce::String& id) const
 
 void Library::setPlan (std::vector<PerformanceSet> p)
 {
+    // A set that has changed since it was written is no longer what is on the One
+    for (size_t i = 0; i < p.size() && i < plannedSets.size(); ++i)
+    {
+        const auto& before = plannedSets[i].slots;
+        const auto& after = p[i].slots;
+        const bool same = before.size() == after.size()
+                          && std::equal (before.begin(), before.end(), after.begin(), [] (const auto& a, const auto& b) { return a.first == b.first && a.second.id == b.second.id; });
+        if (! same || p[i].name != plannedSets[i].name) p[i].onOne = 0;
+    }
     plannedSets = std::move (p);
     save();
 }
@@ -339,7 +362,11 @@ void Library::annotate (const juce::String& id, bool favorite, bool thumbsDown, 
     it->second.thumbsDown = thumbsDown;
     it->second.tags = list;
     it->second.notes = notes;
+    auto before = plannedSets;
     setplan::updateFavorites (plannedSets, items);
+    for (size_t i = 0; i < plannedSets.size() && i < before.size(); ++i)
+        if (plannedSets[i].slots.size() != before[i].slots.size() || ! std::equal (before[i].slots.begin(), before[i].slots.end(), plannedSets[i].slots.begin(), [] (const auto& a, const auto& b) { return a.first == b.first && a.second.id == b.second.id; }))
+            plannedSets[i].onOne = 0;
     save();
 }
 
@@ -387,7 +414,7 @@ juce::File Library::suggestedUserSpaceFile (const juce::File& original)
     return target;
 }
 
-juce::File Library::writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added) const
+juce::File Library::writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added)
 {
     if (plannedSets.empty()) throw Error ("There are no new sets yet");
     if (! target.hasFileExtension ("m1u")) target = target.getSiblingFile (target.getFileName() + ".m1u");
@@ -405,6 +432,8 @@ juce::File Library::writeUserSpaceWithPlan (const juce::File& original, juce::Fi
     if (target.exists() && ! target.deleteFile()) { partial.deleteFile(); throw Error ("Could not replace the existing file"); }
     if (! partial.moveFileTo (target)) { partial.deleteFile(); throw Error ("Could not save the file"); }
     target.getSiblingFile ("._" + target.getFileName()).deleteFile();   // macOS can add this on FAT sticks
+    for (size_t i = 0; i < plannedSets.size() && i < added.numbers.size(); ++i) plannedSets[i].onOne = added.numbers[i];   // so presets in them can be called up
+    save();
     return target;
 }
 

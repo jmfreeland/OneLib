@@ -86,7 +86,7 @@ public:
 
     // Writes a copy of a User Space, as the file named, with the new sets added. A file already there is replaced,
     // but never the original. Returns the file written. Throws if the new sets are empty or the file can't be made.
-    juce::File writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added) const;
+    juce::File writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added);
     juce::File rememberedUserSpace() const { return userSpacePath; }       // {} if none
     void rememberUserSpace (const juce::File& f) { userSpacePath = f; save(); }
     static juce::File suggestedUserSpaceFile (const juce::File& original);   // "<name> NEW SETS.m1u" beside it, not yet taken
