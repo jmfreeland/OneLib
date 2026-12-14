@@ -2,7 +2,6 @@
 // Optionally pass real .m1p files to check that each one survives a round trip byte for byte.
 #include "../Source/Library.h"
 #include "../Source/SetPlan.h"
-#include "../Source/SetFile.h"
 #include <iostream>
 #include <sqlite3.h>
 
@@ -20,6 +19,8 @@ static std::string sample (const std::string& name, const std::string& cut = "13
            "/p/part/t/1/en false\n/p/part/t/1/in/local/on true\n/p/part/t/1/a/chord/ofs null\n/p/part/t/1/p/fm/route [3, 1]\n"
            + cutoff + " " + cut + "\n/p/part/t/1/p/o1/oct 0\n/p/part/t/1/p/o1/fo 0.0 #raw\n/p/part/t/2/en true\n/p/part/t/2/in/local/on false\n/p/part/t/3/en true\n";
 }
+
+static juce::File junkFile (const juce::File& dir) { auto f = dir.getChildFile ("junk-copy.m1u"); f.replaceWithText ("not a database"); return f; }
 
 static std::string replaced (std::string s, const std::string& a, const std::string& b) { return s.replace (s.find (a), a.size(), b); }
 
@@ -115,10 +116,10 @@ int main (int argc, char** argv)
             "CREATE TABLE presets (id INTEGER PRIMARY KEY, name TEXT, comment TEXT, synth1Name TEXT, synth2Name TEXT, synth3Name TEXT, data TEXT);"
             "CREATE TABLE tags (id INTEGER PRIMARY KEY, type TEXT, name TEXT); CREATE TABLE preset_tags (presetId INTEGER, tagId INTEGER);"
             "CREATE TABLE sets (setNumber INTEGER, bankNumber INTEGER, presetNumber INTEGER, presetId INTEGER);"
-            "CREATE TABLE set_descriptions (setNumber INTEGER, ordinal INTEGER, name TEXT, comment TEXT);"
+            "CREATE TABLE set_descriptions (setNumber INTEGER, ordinal INTEGER, timestamp TEXT, name TEXT, comment TEXT);"
             "INSERT INTO presets VALUES (7, 'PAD', 'Say \"hi\"' || char(10), 'INIT', 'INIT', 'INIT', '" + data + "'), (9, 'BAD', '', '', '', '', 'junk');"
             "INSERT INTO tags VALUES (1, 'category', 'KEYS'), (2, 'mood', 'DARK'); INSERT INTO preset_tags VALUES (7, 1), (7, 2);"
-            "INSERT INTO set_descriptions VALUES (1, 1, 'LIVE', ''); INSERT INTO sets VALUES (1, 1, 1, 7), (1, 8, 8, 7), (1, 9, 1, 7), (1, 2, 1, 99);";
+            "INSERT INTO set_descriptions VALUES (1, 1, '2007-11-27T19:31:34.909Z', 'LIVE', ''); INSERT INTO sets VALUES (1, 1, 1, 7), (1, 8, 8, 7), (1, 9, 1, 7), (1, 2, 1, 99);";
         CHECK (sqlite3_exec (db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
         sqlite3_close (db);
         const auto lib2 = temp.getChildFile ("lib2");
@@ -133,7 +134,28 @@ int main (int argc, char** argv)
         const auto& e = lib.entries().begin()->second;
         CHECK (e.name == "PAD" && e.category == "KEYS" && e.mood == "DARK" && e.comment == "Say \"hi\"\n");
         CHECK (lib.slotsOf (e.id) == juce::StringArray ("A1", "H8"));
-        CHECK (e.moogId == 7);                               // the One's own id is kept
+        {
+            // Adding a set writes a copy and leaves the original alone
+            PerformanceSet more;
+            more.name = "NEW";
+            more.slots[0] = { "x", "PAD" };
+            more.slots[3] = { "y", "NOT THERE" };
+            PerformanceSet empty;
+            empty.name = "EMPTY";
+            empty.slots[0] = { "z", "NOT THERE" };
+            const auto before = file.loadFileAsString();
+            const auto copy = temp.getChildFile ("MY ONE #1 NEW SETS.m1u");
+            const auto added = addSetsToUserSpace (file, copy, { more, empty }, juce::Time::getCurrentTime());
+            CHECK (added.sets == 1 && added.slots == 1 && added.missing == 2 && added.names.size() == 1);
+            CHECK (file.loadFileAsString() == before);
+            CHECK_THROWS (addSetsToUserSpace (file, copy, { more }, juce::Time::getCurrentTime()));      // never overwrites
+            int presets = 0;
+            const auto sets = readUserSpace (copy, [&] (const juce::String&, const std::string&) { ++presets; return juce::String ("p"); }, {});
+            CHECK (presets == 2 && sets.size() == 2 && sets[1].number == 2 && sets[1].name == "NEW");
+            CHECK (sets[1].slots.size() == 1 && sets[1].slots.count (0) == 1 && sets[0].slots.size() == 2);
+            CHECK_THROWS (addSetsToUserSpace (junkFile (temp), temp.getChildFile ("no.m1u"), { more }, juce::Time::getCurrentTime()));
+            CHECK (! temp.getChildFile ("no.m1u").exists());                                              // no half-made copy
+        }
         auto stopped = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, {}, [] (double p) { return p <= 0.0; });
         CHECK (stopped.cancelled && ! stopped.sets);
         const auto junk = temp.getChildFile ("junk.m1u");
@@ -181,27 +203,17 @@ int main (int argc, char** argv)
         Library lib (root);
         CHECK (lib.plan().size() == plan.size() && lib.plan()[0].name == "PADS" && lib.plan()[0].slots.size() == 64);
     }
-    // Performance Set file
+    // Optional: a real User Space (ONELIB_USERSPACE=path) gets a set made of its first presets, written to a copy in ONELIB_USERSPACE_OUT
+    if (const char* real = std::getenv ("ONELIB_USERSPACE"))
     {
         PerformanceSet set;
-        set.name = "PADS \"X\"";
-        set.slots[0] = { "a", "A" };
-        set.slots[9] = { "b", "B" };
-        set.slots[63] = { "a", "A" };                        // the same preset twice
-        const auto when = juce::Time (2008, 3, 5, 9, 7);
-        CHECK (setfile::stamp (when) == "Apr  5 2008 09:07");
-        const auto text = setfile::write (set, 2, when, [] (const juce::String& id) -> setfile::Source { return { id == "a" ? 386 : 12, sample (id.toStdString()) }; });
-        const auto v = juce::JSON::parse (juce::String (text));
-        CHECK (v.isArray() && v.size() == 3 && (int) v[2] == 1);
-        const auto& head = v[0];
-        CHECK ((int) head[0] == 2 && head[3].toString() == set.name && head[5].size() == 3);
-        CHECK ((int) head[5][1][1] == 2 && (int) head[5][1][2] == 2 && (int) head[5][2][1] == 8 && (int) head[5][2][2] == 8);
-        CHECK ((int) head[5][2][3] == (int) head[5][0][3] && v[1].size() == 2);   // stored once
-        CHECK ((int) head[5][0][3] == 386 && (int) head[5][1][3] == 12 && (int) v[1][0][0] == 386);   // ids from the One are kept
-        CHECK (v[1][0][1].toString().toStdString() == sample ("a"));
-        CHECK (text.find ("\r\n") != std::string::npos && text.find ('\n') == text.find ("\r\n") + 1 && text.back() == ']');
-        if (const char* out = std::getenv ("ONELIB_SETFILE_OUT"))
-            juce::File (out).replaceWithData (text.data(), text.size());
+        set.name = "CHECK";
+        std::vector<juce::String> names;
+        readUserSpace (juce::File (real), [&] (const juce::String& n, const std::string&) { names.push_back (n); return juce::String ("p"); }, {});
+        for (int i = 0; i < 64 && i < (int) names.size(); ++i) set.slots[i] = { "p", names[(size_t) i] };
+        const auto out = juce::File (std::getenv ("ONELIB_USERSPACE_OUT"));
+        const auto added = addSetsToUserSpace (juce::File (real), out, { set }, juce::Time::getCurrentTime());
+        CHECK (added.sets == 1 && added.slots == juce::jmin (64, (int) names.size()));
     }
     temp.deleteRecursively();
 

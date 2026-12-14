@@ -6,4 +6,5 @@ dist/
 
 # Presets are personal or licensed content: never commit them.
 *.m1p
+Testing/
 /library/

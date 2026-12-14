@@ -18,7 +18,7 @@ An `.m1p` file is nine `/meta/...` lines followed by `data`. Rebuilding them thi
 
 ## `.m1f` Performance Set
 
-One Performance Set, as the One exports it. Read from two files exported by firmware 1.8.2; rewriting their data with `Source/SetFile.cpp`'s layout matches them byte for byte apart from preset ids.
+One Performance Set, as the One exports it. Read from two files exported by firmware 1.8.2; the layout below matches them byte for byte once rewritten as JSON.
 
 ```
 [ [setNumber, order, "Apr 19 2008 21:45", name, notes, [[setNumber, bank 1-8, preset 1-8, presetId], ...]],
@@ -27,10 +27,18 @@ One Performance Set, as the One exports it. Read from two files exported by firm
 ```
 
 - Pretty-printed JSON, two-space indent, CRLF line ends, no newline at the end
-- The date is the One's own clock, in the form of C's `__DATE__ __TIME__`
-- Slots are listed bank by bank. A preset used in two slots is stored once; one file had 64 slots and 62 presets
-- `presetId` is the preset's id in the One's database. OneLib keeps those ids from the User Space it read and gives presets the One doesn't have ids above the highest one. The first files OneLib wrote numbered them from 1, and the One imported every preset as a copy named "... COPY 1". Whether the matching ids stop that is not yet known
-- Unknown: how the One treats `setNumber` on import, the longest name it accepts, and non-ASCII text
+- A preset used in two slots is stored once; one file had 64 slots and 62 presets
+- **Importing one on the One always adds every preset as a new one**, with ids after the highest in use, even when the file's `presetId` and the preset's data match one already there. Names must be unique (`presets` has `UNIQUE (name)`), so the One adds " COPY 1" to each. A 64-slot set added 64 copies. Importing a `.m1f` also names the set after the file, not the name inside it
+- So OneLib does not write these. To add sets without copies, write a User Space (below)
+
+## Adding sets to a `.m1u`
+
+A set is rows in two tables, so a User Space with more sets needs no new presets:
+
+- `set_descriptions (setNumber, ordinal, timestamp, name, comment)`, with an ISO time such as `2008-04-19T21:45:01.368Z`
+- `sets (setNumber, bankNumber, presetNumber, presetId)`, with `presetId` pointing at `presets.id`
+
+The database is in plain journal mode. Importing a User Space on the One replaces everything on it.
 
 ## `.m1p` preset
 

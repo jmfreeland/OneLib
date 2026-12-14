@@ -4,7 +4,7 @@ A macOS librarian for the Moog One, with a live editor planned.
 
 The Moog One exchanges data by USB stick. OneLib reads its exports, either a whole User Space (`.m1u`) or single presets (`.m1p`), so you can search, tag and compare presets, see your Performance Sets, and edit copies to export back to a stick.
 
-**Status:** early. Reading, editing and exporting files works. Loading an edited preset or a new Performance Set file back into a Moog One has **not been tested yet**. Calling up presets over MIDI works on a real One.
+**Status:** early. Reading, editing and exporting files works. Loading an edited preset or a User Space with new sets back into a Moog One has **not been tested yet**. Calling up presets over MIDI works on a real One.
 
 ## Build
 
@@ -36,7 +36,7 @@ The One is sent a Program Change from 0 to 63 for slots A1 to H8 of the set it h
 
 ### Plan new Performance Sets
 
-Choose Make new sets by sound in the menu above the list. OneLib sorts the library into sets such as Pads, Basses and Leads, using the One's categories and, where those don't say, the preset's name. Similar moods sit next to each other. The last set follows your favorites. Choose Export only the open new set, or Export all the new sets, in the same menu to write each one as a Performance Set file (`.m1f`), numbered after the sets you already have. Import them from a USB stick on the One. Import your User Space into OneLib again first, so the files can carry the One's own preset ids. Try one set first: an earlier version made the One import every preset as a copy.
+Choose Make new sets by sound in the menu above the list. OneLib sorts the library into sets such as Pads, Basses and Leads, using the One's categories and, where those don't say, the preset's name. Similar moods sit next to each other. The last set follows your favorites. To put them on the One, choose Write the new sets into a User Space in the same menu, then pick the User Space you exported from the One. OneLib writes a copy beside it, named "... NEW SETS.m1u", with the new sets added as the next Performance Sets. It adds no presets and doesn't touch the original. Importing it on the One replaces everything there, so export a backup first. This has not been tried on a One yet.
 
 Drag a preset to another slot to swap them, or right-click it to move it to another set. The menu also offers to add presets that aren't in a new set yet, such as a pack you just imported.
 

@@ -12,7 +12,7 @@ juce::Font font (float h, bool bold = false)
     return juce::Font (juce::FontOptions ("Helvetica Neue", h, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-constexpr int addMissingId = 9001, makePlanId = 9002, exportPlanId = 9003, exportOneId = 9004;         // in the view menu
+constexpr int addMissingId = 9001, makePlanId = 9002, writePlanId = 9003;         // in the view menu
 
 int planned (const std::vector<PerformanceSet>& sets)
 {
@@ -459,8 +459,7 @@ void MainComponent::refreshFilters()
         for (const auto& s : library.plan()) view.addItem ("New " + juce::String (s.number) + ": " + s.name, id++);
         if (const int n = library.plan().empty() ? 0 : planned (setplan::missing (library.plan(), library.entries())); n > 0)
             view.addItem ("Add " + plural (n, "preset") + " not in a new set", addMissingId);
-        if (! library.plan().empty()) view.addItem ("Export only the open new set...", exportOneId);
-        if (! library.plan().empty()) view.addItem ("Export all the new sets...", exportPlanId);
+        if (! library.plan().empty()) view.addItem ("Write the new sets into a User Space...", writePlanId);
         view.addItem (library.plan().empty() ? "Make new sets by sound" : "Start the new sets over...", makePlanId);
     }
     if (shown() == nullptr) shownSet = -1;
@@ -585,15 +584,9 @@ const PerformanceSet* MainComponent::shown() const
 void MainComponent::viewChosen()
 {
     const int id = view.getSelectedId();
-    if (id != addMissingId && id != makePlanId && id != exportPlanId && id != exportOneId) { showSet (id - 2); return; }
+    if (id != addMissingId && id != makePlanId && id != writePlanId) { showSet (id - 2); return; }
     view.setSelectedId (shownSet + 2, juce::dontSendNotification);
-    if (id == exportPlanId) { chooseExportSets (-1); return; }
-    if (id == exportOneId)
-    {
-        if (showingPlan()) chooseExportSets (shownSet - planBase);
-        else say ("Open one of the new sets first, then export it", true);
-        return;
-    }
+    if (id == writePlanId) { chooseWriteUserSpace(); return; }
     if (id == makePlanId)
     {
         if (library.plan().empty()) { makePlan(); return; }
@@ -1054,21 +1047,21 @@ void MainComponent::chooseExport()
     });
 }
 
-void MainComponent::chooseExportSets (int onlyIndex)
+void MainComponent::chooseWriteUserSpace()
 {
-    int first = 1;
-    for (const auto& s : library.sets()) first = juce::jmax (first, s.number + 1);
-    chooser = std::make_unique<juce::FileChooser> ("Choose where to export the new sets", juce::File ("/Volumes"));
+    chooser = std::make_unique<juce::FileChooser> ("Choose the User Space from your Moog One to add the new sets to", juce::File ("/Volumes"), "*.m1u");
     using F = juce::FileBrowserComponent;
-    chooser->launchAsync (F::openMode | F::canSelectDirectories, [this, first, onlyIndex] (const juce::FileChooser& c)
+    chooser->launchAsync (F::openMode | F::canSelectFiles, [this] (const juce::FileChooser& c)
     {
-        const auto folder = c.getResult();
-        if (folder == juce::File()) return;
+        const auto original = c.getResult();
+        if (original == juce::File()) return;
         attempt ([&]
         {
-            const auto names = library.exportSets (folder, first, onlyIndex);
-            say ("Exported " + plural (names.size(), "set") + " to " + folder.getFullPathName() + ", numbered from Set " + juce::String (first)
-                 + ". Import them on the One as Performance Sets.");
+            AddedSets added;
+            const auto file = library.writeUserSpaceWithPlan (original, added);
+            auto m = "Wrote " + file.getFileName() + " with " + plural (added.sets, "new set") + " (" + added.names.joinIntoString (", ") + ")";
+            if (added.missing > 0) m << ". " << plural (added.missing, "slot") << " left empty: not in that User Space";
+            say (m + ". Importing it on the One replaces everything on it, so export a backup first.");
         });
     });
 }

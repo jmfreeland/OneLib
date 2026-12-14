@@ -1,6 +1,8 @@
 #include "UserSpace.h"
 #include "M1p.h"
 #include <sqlite3.h>
+#include <ctime>
+#include <variant>
 
 namespace
 {
@@ -59,6 +61,97 @@ std::string quoted (const std::string& s)
 }
 } // namespace
 
+AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy, const std::vector<PerformanceSet>& sets, juce::Time now)
+{
+    if (copy.exists()) throw m1p::Error ("A file with that name already exists");
+    if (! original.copyFileTo (copy)) throw m1p::Error ("Could not copy the User Space");
+
+    sqlite3* db = nullptr;
+    const auto fail = [&] (const char* why) { sqlite3_close (db); db = nullptr; copy.deleteFile(); throw m1p::Error (why); };
+    if (sqlite3_open_v2 (copy.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) fail ("Could not open the copy");
+
+    const auto run = [&] (const char* sql) { if (sqlite3_exec (db, sql, nullptr, nullptr, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format"); };
+    const auto number = [&] (const char* sql)
+    {
+        sqlite3_stmt* s = nullptr;
+        if (sqlite3_prepare_v2 (db, sql, -1, &s, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
+        const int v = sqlite3_step (s) == SQLITE_ROW ? sqlite3_column_int (s, 0) : 0;
+        sqlite3_finalize (s);
+        return v;
+    };
+    const auto insert = [&] (const char* sql, const std::vector<std::variant<int, std::string>>& values)
+    {
+        sqlite3_stmt* s = nullptr;
+        if (sqlite3_prepare_v2 (db, sql, -1, &s, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
+        int i = 1;
+        for (const auto& v : values)
+        {
+            if (const auto* n = std::get_if<int> (&v)) sqlite3_bind_int (s, i++, *n);
+            else sqlite3_bind_text (s, i++, std::get<std::string> (v).c_str(), -1, SQLITE_TRANSIENT);
+        }
+        const bool ok = sqlite3_step (s) == SQLITE_DONE;
+        sqlite3_finalize (s);
+        if (! ok) fail ("Could not add the set");
+    };
+
+    AddedSets added;
+    {
+        run ("BEGIN");
+        std::map<std::string, int> ids;                                    // preset name -> id
+        {
+            sqlite3_stmt* s = nullptr;
+            if (sqlite3_prepare_v2 (db, "SELECT id, name FROM presets", -1, &s, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
+            while (sqlite3_step (s) == SQLITE_ROW) ids.emplace (column (s, 1), sqlite3_column_int (s, 0));
+            sqlite3_finalize (s);
+        }
+        int setNumber = juce::jmax (number ("SELECT max(setNumber) FROM set_descriptions"), number ("SELECT max(setNumber) FROM sets"));
+        int ordinal = number ("SELECT max(ordinal) FROM set_descriptions");
+
+        char stamp[32];
+        const auto seconds = (std::time_t) (now.toMilliseconds() / 1000);
+        std::tm utc {};
+        gmtime_r (&seconds, &utc);
+        std::strftime (stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%S", &utc);
+        const auto when = std::string (stamp) + "." + juce::String (now.toMilliseconds() % 1000).paddedLeft ('0', 3).toStdString() + "Z";
+
+        for (const auto& set : sets)
+        {
+            std::vector<std::pair<int, int>> found;                        // slot, preset id
+            for (const auto& [index, slot] : set.slots)
+            {
+                const auto it = ids.find (slot.name.toStdString());
+                if (it == ids.end()) { ++added.missing; continue; }
+                found.emplace_back (index, it->second);
+            }
+            if (found.empty()) continue;
+            if (++setNumber > 128) fail ("The One holds 128 Performance Sets, so there is no room for more");
+            insert ("INSERT INTO set_descriptions (setNumber, ordinal, timestamp, name, comment) VALUES (?, ?, ?, ?, ?)",
+                    { setNumber, ++ordinal, when, set.name.toStdString(), set.notes.toStdString() });
+            for (const auto& [index, id] : found)
+                insert ("INSERT INTO sets (setNumber, bankNumber, presetNumber, presetId) VALUES (?, ?, ?, ?)",
+                        { setNumber, index / 8 + 1, index % 8 + 1, id });
+            ++added.sets;
+            added.slots += (int) found.size();
+            added.names.add ("Set " + juce::String (setNumber) + ": " + set.name);
+        }
+        run ("COMMIT");
+    }
+
+    // The copy must be as sound as the original, and every set slot must point at a preset
+    const auto check = [&] (const char* sql, const char* expected)
+    {
+        sqlite3_stmt* s = nullptr;
+        bool good = sqlite3_prepare_v2 (db, sql, -1, &s, nullptr) == SQLITE_OK;
+        if (good) good = expected == nullptr ? sqlite3_step (s) == SQLITE_DONE : (sqlite3_step (s) == SQLITE_ROW && column (s, 0) == expected);
+        sqlite3_finalize (s);
+        if (! good) fail ("The new User Space did not pass its own checks, so it was not kept");
+    };
+    check ("PRAGMA integrity_check", "ok");
+    check ("PRAGMA foreign_key_check", nullptr);
+    sqlite3_close (db);
+    return added;
+}
+
 juce::String PerformanceSet::slotName (int slot)
 {
     return juce::String::charToString ((juce::juce_wchar) ('A' + slot / 8)) + juce::String (slot % 8 + 1);
@@ -97,7 +190,7 @@ PerformanceSet PerformanceSet::fromVar (const juce::var& v)
 }
 
 std::vector<PerformanceSet> readUserSpace (const juce::File& file,
-                                           const std::function<juce::String (const juce::String&, const std::string&, juce::int64)>& addPreset,
+                                           const std::function<juce::String (const juce::String&, const std::string&)>& addPreset,
                                            const std::function<bool (double)>& onProgress)
 {
     Database db (file);
@@ -124,7 +217,7 @@ std::vector<PerformanceSet> readUserSpace (const juce::File& file,
         add ("synth3name", column (s, 5));
         bytes += column (s, 6);
         const auto name = stringColumn (s, 1);
-        presets[id] = { addPreset (name, bytes, id), name };
+        presets[id] = { addPreset (name, bytes), name };
     });
 
     std::vector<PerformanceSet> sets;
