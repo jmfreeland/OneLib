@@ -37,8 +37,9 @@ public:
         int sameSound = 0;                                           // presets that share their sound with another
         int inSets = 0, setsUsed = 0, slotsFilled = 0, planned = 0;  // on the One, and new sets
         std::vector<std::pair<juce::String, int>> types, categories; // types in the One's order, categories by count
+        juce::String scope;                                          // the User Space counted, or empty for the whole library
     };
-    Stats stats() const;
+    Stats stats() const;                                             // of the User Space last read, if there is one
 
     struct Import
     {
@@ -46,6 +47,8 @@ public:
         std::vector<Entry> added;
         std::vector<std::pair<juce::String, juce::String>> failed;   // file, reason
         std::optional<std::vector<PerformanceSet>> sets;             // present if a User Space was read
+        std::set<juce::String> userSpaceIds;                         // the presets in it, whether or not they were new
+        juce::String userSpaceFile;
         bool cancelled = false;
     };
 
@@ -91,6 +94,8 @@ private:
     juce::File root;
     std::map<juce::String, Entry> items;
     std::vector<PerformanceSet> performanceSets, plannedSets;
+    std::set<juce::String> userSpaceIds;                             // presets in the User Space last read
+    juce::String userSpaceFile;
     std::map<juce::String, juce::StringArray> slots;
     juce::String startupWarning;
 };

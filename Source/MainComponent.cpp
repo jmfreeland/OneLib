@@ -228,6 +228,9 @@ void StatsPanel::paint (juce::Graphics& g)
     g.setColour (text);
     g.setFont (font (22.0f, true));
     g.drawText (juce::String (stats.presets) + (stats.presets == 1 ? " preset" : " presets"), r.removeFromTop (34), juce::Justification::centredLeft);
+    g.setColour (muted);
+    g.setFont (font (12.0f));
+    g.drawText (stats.scope.isEmpty() ? "in the whole library" : "in the User Space " + stats.scope, r.removeFromTop (18), juce::Justification::centredLeft);
 
     const auto heading = [&] (const juce::String& t)
     {
@@ -270,7 +273,7 @@ void StatsPanel::paint (juce::Graphics& g)
     if (! stats.types.empty()) { heading ("TYPE"); bars (stats.types); }
 
     // Leave room for the sets and marks below; the smaller categories fold into one line
-    const int below = 12 + 20 + row * 4 + 12 + 20 + row * 4 + 6;
+    const int below = (12 + 20) + (12 + 20 + row * 4) + (12 + 20 + row * 4) + 6;   // the category heading, then the two sections below
     const int fits = juce::jmax (3, (r.getHeight() - below) / row - 1);
     if (! stats.categories.empty())
     {

@@ -141,6 +141,15 @@ int main (int argc, char** argv)
             CHECK (st.categories.size() == 1 && st.categories[0].first == "KEYS");
         }
         {
+            // A preset added on its own is in the library but not in the User Space, so it is not counted
+            const auto extra = temp.getChildFile ("extra.m1p");
+            extra.replaceWithText (sample ("EXTRA"));
+            lib.commit (Library::prepareImport (lib.presetsDir(), { extra.getFullPathName() }, lib.ids()));
+            CHECK (lib.entries().size() == 2 && lib.stats().presets == 1 && lib.stats().scope == "MY ONE #1 .m1u");
+            Library again (lib2);
+            CHECK (again.entries().size() == 2 && again.stats().presets == 1 && again.stats().scope == "MY ONE #1 .m1u");
+        }
+        {
             // Adding a set writes a copy and leaves the original alone
             PerformanceSet more;
             more.name = "NEW";

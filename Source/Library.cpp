@@ -161,6 +161,13 @@ Library::Library (juce::File r) : root (std::move (r))
             }
             if (auto* sets = json["sets"].getArray()) for (const auto& v : *sets) performanceSets.push_back (PerformanceSet::fromVar (v));
             if (auto* sets = json["plan"].getArray()) for (const auto& v : *sets) plannedSets.push_back (PerformanceSet::fromVar (v));
+            if (auto* ids = json["userSpace"].getArray())
+            {
+                for (const auto& v : *ids) userSpaceIds.insert (v.toString());
+                userSpaceFile = json["userSpaceFile"].toString();
+            }
+            else                                                 // an older index: the presets that came from a .m1u
+                for (const auto& [id, e] : items) if (e.source.endsWithIgnoreCase (".m1u")) { userSpaceIds.insert (id); userSpaceFile = e.source; }
             indexSlots();
         }
         else
@@ -250,7 +257,7 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
             if (result.sets) throw Error ("Import one User Space at a time");
             result.sets = readUserSpace (f, [&] (const juce::String& name, const std::string& bytes) -> juce::String
             {
-                try { return add (bytes, f.getFileName()); }
+                try { const auto id = add (bytes, f.getFileName()); result.userSpaceIds.insert (id); result.userSpaceFile = f.getFileName(); return id; }
                 catch (const std::exception& e) { result.failed.emplace_back (name, e.what()); return {}; }
             }, advance);
         }
@@ -262,7 +269,7 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
 void Library::commit (const Import& import)
 {
     for (const auto& e : import.added) items.emplace (e.id, e);
-    if (import.sets) { performanceSets = *import.sets; indexSlots(); }
+    if (import.sets) { performanceSets = *import.sets; userSpaceIds = import.userSpaceIds; userSpaceFile = import.userSpaceFile; indexSlots(); }
     if (import.sets || ! import.added.empty()) save();
 }
 
@@ -278,11 +285,14 @@ void Library::indexSlots()
 Library::Stats Library::stats() const
 {
     Stats s;
-    s.presets = (int) items.size();
+    const bool all = userSpaceIds.empty();
+    const auto counted = [&] (const juce::String& id) { return all || userSpaceIds.count (id) > 0; };
+    s.scope = all ? juce::String() : userSpaceFile;
     std::map<juce::String, int> sounds, types, categories;
-    for (const auto& [id, e] : items) ++sounds[e.sound];
+    for (const auto& [id, e] : items) if (counted (id)) { ++sounds[e.sound]; ++s.presets; }
     for (const auto& [id, e] : items)
     {
+        if (! counted (id)) continue;
         s.favorites += e.favorite;
         s.thumbsDown += e.thumbsDown;
         s.tagged += ! e.tags.isEmpty();
@@ -411,6 +421,10 @@ void Library::save() const
     juce::Array<juce::var> planned;
     for (const auto& s : plannedSets) planned.add (s.toVar());
     o->setProperty ("plan", planned);
+    juce::Array<juce::var> inUserSpace;
+    for (const auto& id : userSpaceIds) if (items.count (id) > 0) inUserSpace.add (id);
+    o->setProperty ("userSpace", inUserSpace);
+    o->setProperty ("userSpaceFile", userSpaceFile);
     if (! root.getChildFile ("index.json").replaceWithText (juce::JSON::toString (v)))
         throw Error ("Could not save the library index");
 }
