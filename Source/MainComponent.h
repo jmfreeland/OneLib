@@ -134,7 +134,8 @@ private:
     int subtitleHeight (int width) const;
     void toggleFavorite (const juce::String& id);
     void toggleThumbsDown (const juce::String& id);
-    void chooseWriteUserSpace();
+    void chooseWriteUserSpace (bool pickOne);
+    void nameAndWriteUserSpace (const juce::File& original);
     void renameOpenSet();
     void chooseImport();
     void chooseExport();

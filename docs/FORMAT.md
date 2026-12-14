@@ -38,6 +38,8 @@ A set is rows in two tables, so a User Space with more sets needs no new presets
 - `set_descriptions (setNumber, ordinal, timestamp, name, comment)`, with an ISO time such as `2008-04-19T21:45:01.368Z`
 - `sets (setNumber, bankNumber, presetNumber, presetId)`, with `presetId` pointing at `presets.id`
 
+A preset the One doesn't have is a row in `presets` (`timestamp`, `name` which must be unique, `comment`, the three synth names, and `data`, which is the .m1p text from its first `/p/` line on) plus one `preset_tags` row for each of its type, category, mood and group, adding to `tags` (type, name) if the label is new.
+
 The database is in plain journal mode. Importing a User Space on the One replaces everything on it.
 
 ## `.m1p` preset

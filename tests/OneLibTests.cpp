@@ -113,11 +113,11 @@ int main (int argc, char** argv)
         sqlite3* db = nullptr;
         sqlite3_open (file.getFullPathName().toRawUTF8(), &db);
         const std::string sql =
-            "CREATE TABLE presets (id INTEGER PRIMARY KEY, name TEXT, comment TEXT, synth1Name TEXT, synth2Name TEXT, synth3Name TEXT, data TEXT);"
+            "CREATE TABLE presets (id INTEGER PRIMARY KEY, timestamp TEXT, name TEXT UNIQUE, comment TEXT, synth1Name TEXT, synth2Name TEXT, synth3Name TEXT, data TEXT);"
             "CREATE TABLE tags (id INTEGER PRIMARY KEY, type TEXT, name TEXT); CREATE TABLE preset_tags (presetId INTEGER, tagId INTEGER);"
             "CREATE TABLE sets (setNumber INTEGER, bankNumber INTEGER, presetNumber INTEGER, presetId INTEGER);"
             "CREATE TABLE set_descriptions (setNumber INTEGER, ordinal INTEGER, timestamp TEXT, name TEXT, comment TEXT);"
-            "INSERT INTO presets VALUES (7, 'PAD', 'Say \"hi\"' || char(10), 'INIT', 'INIT', 'INIT', '" + data + "'), (9, 'BAD', '', '', '', '', 'junk');"
+            "INSERT INTO presets VALUES (7, '2000-06-18T12:19:04.836Z', 'PAD', 'Say \"hi\"' || char(10), 'INIT', 'INIT', 'INIT', '" + data + "'), (9, '2000-06-18T12:19:04.836Z', 'BAD', '', '', '', '', 'junk');"
             "INSERT INTO tags VALUES (1, 'category', 'KEYS'), (2, 'mood', 'DARK'), (3, 'type', 'MULTI'); INSERT INTO preset_tags VALUES (7, 1), (7, 2), (7, 3);"
             "INSERT INTO set_descriptions VALUES (1, 1, '2007-11-27T19:31:34.909Z', 'LIVE', ''); INSERT INTO sets VALUES (1, 1, 1, 7), (1, 8, 8, 7), (1, 9, 1, 7), (1, 2, 1, 99);";
         CHECK (sqlite3_exec (db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -143,7 +143,7 @@ int main (int argc, char** argv)
         {
             // A preset added on its own is in the library but not in the User Space, so it is not counted
             const auto extra = temp.getChildFile ("extra.m1p");
-            extra.replaceWithText (sample ("EXTRA"));
+            extra.replaceWithText (sample ("EXTRA"), false, false, "\n");   // the One writes LF, which JUCE would turn into CRLF
             lib.commit (Library::prepareImport (lib.presetsDir(), { extra.getFullPathName() }, lib.ids()));
             CHECK (lib.entries().size() == 2 && lib.stats (true).presets == 1 && lib.stats (true).scope == "MY ONE #1 .m1u");
             CHECK (lib.stats().presets == 2 && lib.stats().scope.isEmpty() && lib.stats().all == 2 && lib.stats().inUserSpace == 1);
@@ -174,12 +174,15 @@ int main (int argc, char** argv)
         }
         {
             // Naming the new User Space, and the new sets
+            juce::String extraId;
+            for (const auto& [id, entry] : lib.entries()) if (entry.name == "EXTRA") extraId = id;
             PerformanceSet one;
             one.name = "BASSES";
-            one.slots[0] = { "x", "PAD" };
+            one.slots[0] = { e.id, "PAD" };
+            one.slots[1] = { extraId, "EXTRA" };                                                         // not in the User Space
             PerformanceSet favs;
             favs.name = setplan::favoritesName;
-            favs.slots[0] = { "x", "PAD" };
+            favs.slots[0] = { e.id, "PAD" };
             lib.setPlan ({ one, favs });
             lib.renamePlanned (0, "  my bass set ");
             CHECK (lib.plan()[0].name == "MY BASS SET");
@@ -190,6 +193,7 @@ int main (int argc, char** argv)
             const auto target = temp.getChildFile ("Chosen name");                                       // no extension given
             const auto first = lib.writeUserSpaceWithPlan (file, target, added);
             CHECK (first.getFileName() == "Chosen name.m1u" && first.existsAsFile() && added.sets == 2);
+            CHECK (added.presetsAdded == 1 && added.clashes == 0 && added.missing == 0 && added.checks >= 8);
             const auto size = first.getSize();
             first.replaceWithText ("old");
             lib.writeUserSpaceWithPlan (file, first, added);                                             // replaces what is there
@@ -197,7 +201,24 @@ int main (int argc, char** argv)
             CHECK_THROWS (lib.writeUserSpaceWithPlan (file, file, added));                               // never the original
             CHECK_THROWS (lib.writeUserSpaceWithPlan (junkFile (temp), temp.getChildFile ("bad.m1u"), added));
             CHECK (! temp.getChildFile ("bad.m1u").exists() && ! temp.getChildFile ("bad.m1u.partial").exists());
-            CHECK (readUserSpace (first, [] (const juce::String&, const std::string&) { return juce::String ("p"); }, {})[1].name == "MY BASS SET");
+            std::vector<juce::String> names;
+            const auto back = readUserSpace (first, [&] (const juce::String& n, const std::string&) { names.push_back (n); return juce::String ("p"); }, {});
+            CHECK (back[1].name == "MY BASS SET" && back[1].slots.size() == 2 && names.size() == 3 && names[2] == "EXTRA");
+            // A different preset with a name that is already there is not written, and does not take its place
+            const auto other = temp.getChildFile ("other.m1p");
+            other.replaceWithText (sample ("PAD", "100.0"), false, false, "\n");
+            lib.commit (Library::prepareImport (lib.presetsDir(), { other.getFullPathName() }, lib.ids()));
+            juce::String otherId;
+            for (const auto& [id, entry] : lib.entries()) if (entry.name == "PAD" && id != e.id) otherId = id;
+            CHECK (otherId.isNotEmpty());
+            PerformanceSet clash;
+            clash.name = "CLASH";
+            clash.slots[0] = { otherId, "PAD" };
+            clash.slots[1] = { e.id, "PAD" };
+            const auto clashCopy = temp.getChildFile ("clash.m1u");
+            const auto result = addSetsToUserSpace (file, clashCopy, { clash }, juce::Time::getCurrentTime(),
+                                                    [&] (const juce::String& id) { return lib.preset (id).serialize(); });
+            CHECK (result.clashes == 1 && result.slots == 1 && result.presetsAdded == 0);
         }
         auto stopped = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, {}, [] (double p) { return p <= 0.0; });
         CHECK (stopped.cancelled && ! stopped.sets);
@@ -257,6 +278,27 @@ int main (int argc, char** argv)
         const auto out = juce::File (std::getenv ("ONELIB_USERSPACE_OUT"));
         const auto added = addSetsToUserSpace (juce::File (real), out, { set }, juce::Time::getCurrentTime());
         CHECK (added.sets == 1 && added.slots == juce::jmin (64, (int) names.size()));
+        // ONELIB_PACKS=folder: presets the User Space doesn't have are added to it as well
+        if (const char* packs = std::getenv ("ONELIB_PACKS"))
+        {
+            PerformanceSet fresh;
+            fresh.name = "PACKS";
+            int slot = 0;
+            for (const auto& f : juce::File (packs).findChildFiles (juce::File::findFiles, true, "*.m1p"))
+            {
+                if (slot >= 64) break;
+                fresh.slots[slot++] = { f.getFullPathName(), Preset::parse (f.loadFileAsString().toStdString()).text ("/meta/name") };
+            }
+            const auto out2 = juce::File (std::getenv ("ONELIB_USERSPACE_OUT2"));
+            const auto more = addSetsToUserSpace (juce::File (real), out2, { fresh }, juce::Time::getCurrentTime(), [] (const juce::String& path)
+            {
+                juce::MemoryBlock b;
+                juce::File (path).loadFileAsData (b);
+                return std::string (static_cast<const char*> (b.getData()), b.getSize());
+            });
+            std::cout << "packs: " << more.slots << " slots, " << more.presetsAdded << " presets added, " << more.clashes << " clashes, " << more.checks << " checks\n";
+            CHECK (more.slots == slot && more.presetsAdded == slot && more.clashes == 0);
+        }
     }
     temp.deleteRecursively();
 

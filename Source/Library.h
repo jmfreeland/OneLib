@@ -51,6 +51,7 @@ public:
         std::optional<std::vector<PerformanceSet>> sets;             // present if a User Space was read
         std::set<juce::String> userSpaceIds;                         // the presets in it, whether or not they were new
         juce::String userSpaceFile;
+        juce::File userSpacePath;
         bool cancelled = false;
     };
 
@@ -86,6 +87,8 @@ public:
     // Writes a copy of a User Space, as the file named, with the new sets added. A file already there is replaced,
     // but never the original. Returns the file written. Throws if the new sets are empty or the file can't be made.
     juce::File writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added) const;
+    juce::File rememberedUserSpace() const { return userSpacePath; }       // {} if none
+    void rememberUserSpace (const juce::File& f) { userSpacePath = f; save(); }
     static juce::File suggestedUserSpaceFile (const juce::File& original);   // "<name> NEW SETS.m1u" beside it, not yet taken
 
     void renamePlanned (int index, const juce::String& name);               // names are capitals, as on the One
@@ -101,6 +104,7 @@ private:
     std::vector<PerformanceSet> performanceSets, plannedSets;
     std::set<juce::String> userSpaceIds;                             // presets in the User Space last read
     juce::String userSpaceFile;
+    juce::File userSpacePath;                                        // where it was read from; it may not be there any more
     std::map<juce::String, juce::StringArray> slots;
     juce::String startupWarning;
 };

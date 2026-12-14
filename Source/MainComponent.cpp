@@ -12,7 +12,7 @@ juce::Font font (float h, bool bold = false)
     return juce::Font (juce::FontOptions ("Helvetica Neue", h, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-constexpr int addMissingId = 9001, makePlanId = 9002, writePlanId = 9003, renamePlanId = 9004;         // in the view menu
+constexpr int addMissingId = 9001, makePlanId = 9002, writePlanId = 9003, renamePlanId = 9004, writeOtherId = 9005;         // in the view menu
 
 int planned (const std::vector<PerformanceSet>& sets)
 {
@@ -579,7 +579,11 @@ void MainComponent::refreshFilters()
         if (const int n = library.plan().empty() ? 0 : planned (setplan::missing (library.plan(), library.entries())); n > 0)
             view.addItem ("Add " + plural (n, "preset") + " not in a new set", addMissingId);
         if (! library.plan().empty()) view.addItem ("Rename the open new set...", renamePlanId);
-        if (! library.plan().empty()) view.addItem ("Write the new sets into a User Space...", writePlanId);
+        if (! library.plan().empty())
+        {
+            view.addItem ("Write the new sets into a User Space...", writePlanId);
+            view.addItem ("Write them using a different User Space...", writeOtherId);
+        }
         view.addItem (library.plan().empty() ? "Make new sets by sound" : "Start the new sets over...", makePlanId);
     }
     if (shown() == nullptr) shownSet = -1;
@@ -708,9 +712,9 @@ const PerformanceSet* MainComponent::shown() const
 void MainComponent::viewChosen()
 {
     const int id = view.getSelectedId();
-    if (id != addMissingId && id != makePlanId && id != writePlanId && id != renamePlanId) { showSet (id - 2); return; }
+    if (id != addMissingId && id != makePlanId && id != writePlanId && id != renamePlanId && id != writeOtherId) { showSet (id - 2); return; }
     view.setSelectedId (shownSet + 2, juce::dontSendNotification);
-    if (id == writePlanId) { chooseWriteUserSpace(); return; }
+    if (id == writePlanId || id == writeOtherId) { chooseWriteUserSpace (id == writeOtherId); return; }
     if (id == renamePlanId) { renameOpenSet(); return; }
     if (id == makePlanId)
     {
@@ -1174,27 +1178,45 @@ void MainComponent::chooseExport()
     });
 }
 
-void MainComponent::chooseWriteUserSpace()
+void MainComponent::chooseWriteUserSpace (bool pickOne)
 {
+    const auto remembered = library.rememberedUserSpace();
+    if (! pickOne && remembered.existsAsFile()) { nameAndWriteUserSpace (remembered); return; }
+    if (! pickOne && remembered != juce::File()) say (remembered.getFileName() + " is not available (is the stick in?). Choose a User Space to work from", true);
     chooser = std::make_unique<juce::FileChooser> ("Choose the User Space from your Moog One to add the new sets to", juce::File ("/Volumes"), "*.m1u");
     using F = juce::FileBrowserComponent;
     chooser->launchAsync (F::openMode | F::canSelectFiles, [this] (const juce::FileChooser& c)
     {
-        const auto original = c.getResult();
-        if (original == juce::File()) return;
-        chooser = std::make_unique<juce::FileChooser> ("Name the new User Space", Library::suggestedUserSpaceFile (original), "*.m1u");
-        chooser->launchAsync (F::saveMode | F::canSelectFiles | F::warnAboutOverwriting, [this, original] (const juce::FileChooser& named)
+        if (c.getResult() != juce::File()) nameAndWriteUserSpace (c.getResult());
+    });
+}
+
+void MainComponent::nameAndWriteUserSpace (const juce::File& original)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Name the new User Space (made from " + original.getFileName() + ")",
+                                                   Library::suggestedUserSpaceFile (original), "*.m1u");
+    using F = juce::FileBrowserComponent;
+    chooser->launchAsync (F::saveMode | F::canSelectFiles | F::warnAboutOverwriting, [this, original] (const juce::FileChooser& named)
+    {
+        const auto target = named.getResult();
+        if (target == juce::File()) return;
+        attempt ([&]
         {
-            const auto target = named.getResult();
-            if (target == juce::File()) return;
-            attempt ([&]
+            AddedSets added;
+            const auto file = library.writeUserSpaceWithPlan (original, target, added);
+            library.rememberUserSpace (original);
+            auto m = "Wrote " + file.getFileName() + ": " + plural (added.sets, "new set") + " (" + added.names.joinIntoString (", ") + ")";
+            if (added.presetsAdded > 0) m << ", " << plural (added.presetsAdded, "preset") << " added";
+            m << ". " << added.checks << " checks passed";
+            if (added.missing > 0 || added.clashes > 0)
             {
-                AddedSets added;
-                const auto file = library.writeUserSpaceWithPlan (original, target, added);
-                auto m = "Wrote " + file.getFileName() + " with " + plural (added.sets, "new set") + " (" + added.names.joinIntoString (", ") + ")";
-                if (added.missing > 0) m << ". " << plural (added.missing, "slot") << " left empty: not in that User Space";
-                say (m + ". Importing it on the One replaces everything on it, so export a backup first.");
-            });
+                m << ". Left empty: ";
+                juce::StringArray why;
+                if (added.clashes > 0) why.add (plural (added.clashes, "slot") + " whose preset has the same name as a different one already there");
+                if (added.missing > 0) why.add (plural (added.missing, "slot") + " not in that User Space");
+                m << why.joinIntoString (", ");
+            }
+            say (m + ". Importing it on the One replaces everything on it, so export a backup first.");
         });
     });
 }

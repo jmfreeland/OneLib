@@ -165,6 +165,7 @@ Library::Library (juce::File r) : root (std::move (r))
             {
                 for (const auto& v : *ids) userSpaceIds.insert (v.toString());
                 userSpaceFile = json["userSpaceFile"].toString();
+                if (json["userSpacePath"].toString().isNotEmpty()) userSpacePath = juce::File (json["userSpacePath"].toString());
             }
             else                                                 // an older index: the presets that came from a .m1u
                 for (const auto& [id, e] : items) if (e.source.endsWithIgnoreCase (".m1u")) { userSpaceIds.insert (id); userSpaceFile = e.source; }
@@ -257,7 +258,7 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
             if (result.sets) throw Error ("Import one User Space at a time");
             result.sets = readUserSpace (f, [&] (const juce::String& name, const std::string& bytes) -> juce::String
             {
-                try { const auto id = add (bytes, f.getFileName()); result.userSpaceIds.insert (id); result.userSpaceFile = f.getFileName(); return id; }
+                try { const auto id = add (bytes, f.getFileName()); result.userSpaceIds.insert (id); result.userSpaceFile = f.getFileName(); result.userSpacePath = f; return id; }
                 catch (const std::exception& e) { result.failed.emplace_back (name, e.what()); return {}; }
             }, advance);
         }
@@ -269,7 +270,7 @@ Library::Import Library::prepareImport (const juce::File& presetsDir, const juce
 void Library::commit (const Import& import)
 {
     for (const auto& e : import.added) items.emplace (e.id, e);
-    if (import.sets) { performanceSets = *import.sets; userSpaceIds = import.userSpaceIds; userSpaceFile = import.userSpaceFile; indexSlots(); }
+    if (import.sets) { performanceSets = *import.sets; userSpaceIds = import.userSpaceIds; userSpaceFile = import.userSpaceFile; userSpacePath = import.userSpacePath; indexSlots(); }
     if (import.sets || ! import.added.empty()) save();
 }
 
@@ -394,7 +395,11 @@ juce::File Library::writeUserSpaceWithPlan (const juce::File& original, juce::Fi
     // Written under another name first, so a failed attempt leaves any file already there alone
     const auto partial = target.getSiblingFile (target.getFileName() + ".partial");
     partial.deleteFile();
-    try { added = addSetsToUserSpace (original, partial, plannedSets, juce::Time::getCurrentTime()); }
+    try
+    {
+        added = addSetsToUserSpace (original, partial, plannedSets, juce::Time::getCurrentTime(),
+                                    [this] (const juce::String& id) { return readBytes (presetFile (id)); });
+    }
     catch (...) { partial.deleteFile(); throw; }
     if (added.sets == 0) { partial.deleteFile(); throw Error ("None of the presets in the new sets are in that User Space"); }
     if (target.exists() && ! target.deleteFile()) { partial.deleteFile(); throw Error ("Could not replace the existing file"); }
@@ -452,6 +457,7 @@ void Library::save() const
     for (const auto& id : userSpaceIds) if (items.count (id) > 0) inUserSpace.add (id);
     o->setProperty ("userSpace", inUserSpace);
     o->setProperty ("userSpaceFile", userSpaceFile);
+    o->setProperty ("userSpacePath", userSpacePath.getFullPathName());
     if (! root.getChildFile ("index.json").replaceWithText (juce::JSON::toString (v)))
         throw Error ("Could not save the library index");
 }

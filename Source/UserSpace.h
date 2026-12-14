@@ -21,14 +21,18 @@ struct PerformanceSet
     static PerformanceSet fromVar (const juce::var&);
 };
 
-struct AddedSets { int sets = 0, slots = 0, missing = 0; juce::StringArray names; };
+struct AddedSets { int sets = 0, slots = 0, missing = 0, presetsAdded = 0, clashes = 0, checks = 0; juce::StringArray names; };
 
 // Writes a copy of a User Space with more Performance Sets in it, numbered after the ones it has. The presets
-// are found in the copy by name, which the One keeps unique, so no preset is added. A slot whose preset is not
-// there is left empty and counted in missing. Sets with nothing to put in them are left out. The original is
+// are found in the copy by name, which the One keeps unique. Sets with nothing to put in them are left out. The original is
 // not touched, and the copy must not exist yet. Importing the copy on the One replaces everything on it.
 // Throws m1p::Error, leaving no copy behind.
-AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy, const std::vector<PerformanceSet>& sets, juce::Time now);
+//
+// presetBytes, if given, returns the .m1p text for a library id. A slot's preset that the User Space doesn't have is then
+// added to it, with its labels. A preset whose name is already taken by a different preset is left out and counted in clashes.
+// Without it, such a slot is left empty and counted in missing. Several checks run on the result (counted in checks).
+AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy, const std::vector<PerformanceSet>& sets, juce::Time now,
+                              const std::function<std::string (const juce::String& id)>& presetBytes = {});
 
 // Calls addPreset with the bytes of each preset, the same as the One's own .m1p export would contain.
 // It returns the preset's library id, or {} if it could not be added. Opens the file read-only.

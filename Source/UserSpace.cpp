@@ -61,7 +61,8 @@ std::string quoted (const std::string& s)
 }
 } // namespace
 
-AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy, const std::vector<PerformanceSet>& sets, juce::Time now)
+AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy, const std::vector<PerformanceSet>& sets, juce::Time now,
+                              const std::function<std::string (const juce::String& id)>& presetBytes)
 {
     if (copy.exists()) throw m1p::Error ("A file with that name already exists");
     if (! original.copyFileTo (copy)) throw m1p::Error ("Could not copy the User Space");
@@ -70,42 +71,64 @@ AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy
     const auto fail = [&] (const char* why) { sqlite3_close (db); db = nullptr; copy.deleteFile(); throw m1p::Error (why); };
     if (sqlite3_open_v2 (copy.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) fail ("Could not open the copy");
 
-    const auto run = [&] (const char* sql) { if (sqlite3_exec (db, sql, nullptr, nullptr, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format"); };
-    const auto number = [&] (const char* sql)
+    using Value = std::variant<int, juce::int64, std::string>;
+    const auto prepare = [&] (const char* sql, const std::vector<Value>& values)
     {
-        sqlite3_stmt* s = nullptr;
-        if (sqlite3_prepare_v2 (db, sql, -1, &s, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
-        const int v = sqlite3_step (s) == SQLITE_ROW ? sqlite3_column_int (s, 0) : 0;
-        sqlite3_finalize (s);
-        return v;
-    };
-    const auto insert = [&] (const char* sql, const std::vector<std::variant<int, std::string>>& values)
-    {
-        sqlite3_stmt* s = nullptr;
-        if (sqlite3_prepare_v2 (db, sql, -1, &s, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
-        int i = 1;
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2 (db, sql, -1, &st, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
+        int k = 1;
         for (const auto& v : values)
         {
-            if (const auto* n = std::get_if<int> (&v)) sqlite3_bind_int (s, i++, *n);
-            else sqlite3_bind_text (s, i++, std::get<std::string> (v).c_str(), -1, SQLITE_TRANSIENT);
+            if (const auto* n = std::get_if<int> (&v)) sqlite3_bind_int (st, k++, *n);
+            else if (const auto* big = std::get_if<juce::int64> (&v)) sqlite3_bind_int64 (st, k++, *big);
+            else sqlite3_bind_text (st, k++, std::get<std::string> (v).c_str(), -1, SQLITE_TRANSIENT);
         }
-        const bool ok = sqlite3_step (s) == SQLITE_DONE;
-        sqlite3_finalize (s);
-        if (! ok) fail ("Could not add the set");
+        return st;
+    };
+    const auto run = [&] (const char* sql) { if (sqlite3_exec (db, sql, nullptr, nullptr, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format"); };
+    const auto number = [&] (const char* sql, const std::vector<Value>& values = {}) -> juce::int64
+    {
+        auto* st = prepare (sql, values);
+        const juce::int64 v = sqlite3_step (st) == SQLITE_ROW ? sqlite3_column_int64 (st, 0) : 0;
+        sqlite3_finalize (st);
+        return v;
+    };
+    const auto countRows = [&] (const char* sql)
+    {
+        auto* st = prepare (sql, {});
+        int rows = 0;
+        while (sqlite3_step (st) == SQLITE_ROW) ++rows;
+        sqlite3_finalize (st);
+        return rows;
+    };
+    const auto insert = [&] (const char* sql, const std::vector<Value>& values)
+    {
+        auto* st = prepare (sql, values);
+        const bool ok = sqlite3_step (st) == SQLITE_DONE;
+        sqlite3_finalize (st);
+        if (! ok) fail ("Could not add to the User Space");
+        return (juce::int64) sqlite3_last_insert_rowid (db);
     };
 
     AddedSets added;
+    try
     {
+        // What the original holds, to show afterwards that none of it changed
+        const auto presetsBefore = number ("SELECT count(*) FROM presets"), lastPreset = number ("SELECT max(id) FROM presets");
+        const auto soundBefore = number ("SELECT sum(length(data)) + sum(length(name)) FROM presets");
+        const auto setsBefore = number ("SELECT count(*) FROM set_descriptions"), slotsBefore = number ("SELECT count(*) FROM sets");
+
+        const auto brokenBefore = countRows ("PRAGMA foreign_key_check");
         run ("BEGIN");
-        std::map<std::string, int> ids;                                    // preset name -> id
+        std::map<std::string, int> ids;                                    // preset name -> id; the One keeps names unique
         {
-            sqlite3_stmt* s = nullptr;
-            if (sqlite3_prepare_v2 (db, "SELECT id, name FROM presets", -1, &s, nullptr) != SQLITE_OK) fail ("Not a Moog One User Space, or a newer format");
-            while (sqlite3_step (s) == SQLITE_ROW) ids.emplace (column (s, 1), sqlite3_column_int (s, 0));
-            sqlite3_finalize (s);
+            auto* st = prepare ("SELECT id, name FROM presets", {});
+            while (sqlite3_step (st) == SQLITE_ROW) ids.emplace (column (st, 1), sqlite3_column_int (st, 0));
+            sqlite3_finalize (st);
         }
-        int setNumber = juce::jmax (number ("SELECT max(setNumber) FROM set_descriptions"), number ("SELECT max(setNumber) FROM sets"));
-        int ordinal = number ("SELECT max(ordinal) FROM set_descriptions");
+        int setNumber = (int) juce::jmax (number ("SELECT max(setNumber) FROM set_descriptions"), number ("SELECT max(setNumber) FROM sets"));
+        const int lastOldSet = setNumber;
+        int ordinal = (int) number ("SELECT max(ordinal) FROM set_descriptions");
 
         char stamp[32];
         const auto seconds = (std::time_t) (now.toMilliseconds() / 1000);
@@ -114,16 +137,61 @@ AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy
         std::strftime (stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%S", &utc);
         const auto when = std::string (stamp) + "." + juce::String (now.toMilliseconds() % 1000).paddedLeft ('0', 3).toStdString() + "Z";
 
+        const auto dataOf = [] (const std::string& bytes) { const auto at = bytes.find ("\n/p/"); return at == std::string::npos ? std::string() : bytes.substr (at + 1); };
+
+        // A preset the One doesn't have goes in with the same labels a User Space keeps for it
+        const auto addPreset = [&] (const std::string& bytes) -> int
+        {
+            const auto p = m1p::Preset::parse (bytes);
+            const auto name = p.text ("/meta/name").toStdString();
+            const auto data = dataOf (bytes);
+            if (name.empty()) fail ("A preset to add has no name");
+            if (data.rfind ("/p/version", 0) != 0) fail ("A preset to add has no sound data");
+            const auto id = insert ("INSERT INTO presets (timestamp, name, comment, synth1Name, synth2Name, synth3Name, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                    { when, name, p.text ("/meta/comment").toStdString(), p.text ("/meta/synth1name").toStdString(),
+                                      p.text ("/meta/synth2name").toStdString(), p.text ("/meta/synth3name").toStdString(), data });
+            for (const char* kind : { "type", "category", "mood", "group" })
+            {
+                const auto label = p.text (std::string ("/meta/") + kind).toStdString();
+                if (label.empty()) continue;
+                auto tag = number ("SELECT id FROM tags WHERE type = ? AND name = ?", { std::string (kind), label });
+                if (tag == 0) tag = insert ("INSERT INTO tags (type, name) VALUES (?, ?)", { std::string (kind), label });
+                insert ("INSERT OR IGNORE INTO preset_tags (presetId, tagId) VALUES (?, ?)", { id, tag });
+            }
+            ids[name] = (int) id;
+            ++added.presetsAdded;
+            return (int) id;
+        };
+
+        std::map<juce::String, std::optional<int>> resolved;                // library id -> preset id in the copy
+        const auto resolve = [&] (const PerformanceSet::Slot& slot) -> std::optional<int>
+        {
+            if (const auto done = resolved.find (slot.id); done != resolved.end()) return done->second;
+            std::optional<int> result;
+            const auto name = slot.name.toStdString();
+            const auto known = ids.find (name);
+            if (! presetBytes)
+            {
+                if (known != ids.end()) result = known->second; else ++added.missing;
+            }
+            else
+            {
+                const auto bytes = presetBytes (slot.id);
+                if (known == ids.end()) result = addPreset (bytes);
+                else if (number ("SELECT count(*) FROM presets WHERE id = ? AND data = ?", { known->second, dataOf (bytes) }) == 1) result = known->second;
+                else ++added.clashes;                                      // the name is taken by a different preset
+            }
+            resolved[slot.id] = result;
+            return result;
+        };
+
         for (const auto& set : sets)
         {
             std::vector<std::pair<int, int>> found;                        // slot, preset id
             for (const auto& [index, slot] : set.slots)
-            {
-                const auto it = ids.find (slot.name.toStdString());
-                if (it == ids.end()) { ++added.missing; continue; }
-                found.emplace_back (index, it->second);
-            }
+                if (const auto id = resolve (slot)) found.emplace_back (index, *id);
             if (found.empty()) continue;
+            if (set.name.trim().isEmpty()) fail ("A new set has no name");
             if (++setNumber > 128) fail ("The One holds 128 Performance Sets, so there is no room for more");
             insert ("INSERT INTO set_descriptions (setNumber, ordinal, timestamp, name, comment) VALUES (?, ?, ?, ?, ?)",
                     { setNumber, ++ordinal, when, set.name.toStdString(), set.notes.toStdString() });
@@ -135,20 +203,51 @@ AddedSets addSetsToUserSpace (const juce::File& original, const juce::File& copy
             added.names.add ("Set " + juce::String (setNumber) + ": " + set.name);
         }
         run ("COMMIT");
-    }
 
-    // The copy must be as sound as the original, and every set slot must point at a preset
+        // Checks. Any failure throws away the copy, so a file that is kept has passed every one.
+        if (countRows ("PRAGMA foreign_key_check") != brokenBefore) fail ("Check failed: a link between tables is broken");
+        ++added.checks;
+        const auto expect = [&] (const char* sql, juce::int64 expected, const char* what, juce::int64 param)
+        {
+            if (number (sql, { param }) != expected) fail (what);
+            ++added.checks;
+        };
+        expect ("SELECT count(*) FROM presets", presetsBefore + added.presetsAdded, "Check failed: the number of presets is wrong", lastPreset);
+        expect ("SELECT sum(length(data)) + sum(length(name)) FROM presets WHERE id <= ?", soundBefore, "Check failed: a preset that was already there has changed", lastPreset);
+        expect ("SELECT count(*) FROM (SELECT name FROM presets GROUP BY name HAVING count(*) > 1)", 0, "Check failed: two presets have the same name", lastPreset);
+        expect ("SELECT count(*) FROM presets WHERE id > ? AND (name = '' OR data NOT LIKE '/p/version%')", 0, "Check failed: an added preset has no name or no sound data", lastPreset);
+        expect ("SELECT count(*) FROM set_descriptions", setsBefore + added.sets, "Check failed: the number of sets is wrong", lastPreset);
+        expect ("SELECT count(*) FROM sets", slotsBefore + added.slots, "Check failed: the number of slots is wrong", lastPreset);
+        expect ("SELECT count(*) FROM sets WHERE setNumber > ? AND (bankNumber NOT BETWEEN 1 AND 8 OR presetNumber NOT BETWEEN 1 AND 8)", 0, "Check failed: a slot is outside banks A-H, presets 1-8", lastOldSet);
+        expect ("SELECT count(*) FROM sets WHERE setNumber > ? AND presetId NOT IN (SELECT id FROM presets)", 0, "Check failed: a slot points at a preset that is not there", lastOldSet);
+    }
+    catch (...) { sqlite3_close (db); copy.deleteFile(); throw; }
+
     const auto check = [&] (const char* sql, const char* expected)
     {
-        sqlite3_stmt* s = nullptr;
-        bool good = sqlite3_prepare_v2 (db, sql, -1, &s, nullptr) == SQLITE_OK;
-        if (good) good = expected == nullptr ? sqlite3_step (s) == SQLITE_DONE : (sqlite3_step (s) == SQLITE_ROW && column (s, 0) == expected);
-        sqlite3_finalize (s);
+        sqlite3_stmt* st = nullptr;
+        bool good = sqlite3_prepare_v2 (db, sql, -1, &st, nullptr) == SQLITE_OK;
+        if (good) good = expected == nullptr ? sqlite3_step (st) == SQLITE_DONE : (sqlite3_step (st) == SQLITE_ROW && column (st, 0) == expected);
+        sqlite3_finalize (st);
         if (! good) fail ("The new User Space did not pass its own checks, so it was not kept");
+        ++added.checks;
     };
-    check ("PRAGMA integrity_check", "ok");
-    check ("PRAGMA foreign_key_check", nullptr);
+    try
+    {
+        check ("PRAGMA integrity_check", "ok");
+    }
+    catch (...) { sqlite3_close (db); copy.deleteFile(); throw; }
     sqlite3_close (db);
+
+    // And OneLib's own reader must see what was added
+    try
+    {
+        int read = 0;
+        const auto back = readUserSpace (copy, [&] (const juce::String&, const std::string&) { ++read; return juce::String ("p"); }, {});
+        if (read < added.presetsAdded || back.size() < (size_t) added.sets) throw m1p::Error ("The new User Space could not be read back, so it was not kept");
+        ++added.checks;
+    }
+    catch (...) { copy.deleteFile(); throw; }
     return added;
 }
 
