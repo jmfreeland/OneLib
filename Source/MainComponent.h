@@ -33,11 +33,18 @@ private:
 class StatsPanel : public juce::Component
 {
 public:
-    void set (Library::Stats s) { stats = std::move (s); repaint(); }
+    StatsPanel();
+    void set (Library::Stats s);
+    bool userSpaceOnly() const { return userSpaceBtn.getToggleState(); }
+    std::function<void()> onScope;                       // the choice between the whole library and the User Space changed
     void paint (juce::Graphics&) override;
+    void resized() override;
 
 private:
+    bool hasChoice() const { return stats.userSpaceFile.isNotEmpty() && stats.inUserSpace < stats.all; }
+
     Library::Stats stats;
+    juce::TextButton wholeBtn { "Whole library" }, userSpaceBtn { "User Space" };
 };
 
 // One Performance Set: banks A-H down, presets 1-8 across.
@@ -106,7 +113,8 @@ private:
     void deleteKeyPressed (int) override { removeSelected(); }
 
     void refreshFilters();
-    void refilter();                                     // rebuilds the table, keeping the selection
+    void refilter();                                           // rebuilds the table, keeping the selection
+    void refreshSummary();
     juce::StringArray tableIds() const;
     juce::StringArray selectedIds() const;               // from the grid or the table, whichever is showing
     void selectionChanged();

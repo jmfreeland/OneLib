@@ -282,12 +282,15 @@ void Library::indexSlots()
             slots[slot.id].add ((inUse > 1 ? juce::String (set.number) + ":" : juce::String()) + PerformanceSet::slotName (index));
 }
 
-Library::Stats Library::stats() const
+Library::Stats Library::stats (bool userSpaceOnly) const
 {
     Stats s;
-    const bool all = userSpaceIds.empty();
-    const auto counted = [&] (const juce::String& id) { return all || userSpaceIds.count (id) > 0; };
-    s.scope = all ? juce::String() : userSpaceFile;
+    const bool scoped = userSpaceOnly && ! userSpaceIds.empty();
+    const auto counted = [&] (const juce::String& id) { return ! scoped || userSpaceIds.count (id) > 0; };
+    s.all = (int) items.size();
+    for (const auto& [id, e] : items) s.inUserSpace += userSpaceIds.count (id) > 0;
+    s.userSpaceFile = userSpaceIds.empty() ? juce::String() : userSpaceFile;
+    s.scope = scoped ? userSpaceFile : juce::String();
     std::map<juce::String, int> sounds, types, categories;
     for (const auto& [id, e] : items) if (counted (id)) { ++sounds[e.sound]; ++s.presets; }
     for (const auto& [id, e] : items)

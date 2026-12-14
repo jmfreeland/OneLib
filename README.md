@@ -20,7 +20,7 @@ The app is in `build/OneLib_artefacts/Release/`. `tools/package.sh` builds it, r
 
 1. Put a USB stick in the One's USB Type A port. On the One, go to Settings, Library, Export, All Data (User Space). This one file holds every preset and the Performance Sets. Format the stick as FAT32: exporting presets one by one to a FAT16 stick can stop early when its top folder runs out of entries.
 2. Move the stick to your Mac and drop the file on the OneLib window, or choose Import. Importing the same files again is safe; exact copies are skipped.
-3. With nothing selected, the right-hand panel summarizes the User Space you last imported (presets you added on their own, such as preset packs, are not counted): presets by type and category, how much of the One's Performance Sets are filled, and your favorites. Use the menu above the list to switch between all presets and the banks and slots of a Performance Set. Importing a newer User Space replaces the sets shown.
+3. With nothing selected, the right-hand panel summarizes the library, or with the buttons under the count, only the User Space you last imported (leaving out presets you added on their own, such as preset packs): presets by type and category, how much of the One's Performance Sets are filled, and your favorites. Use the menu above the list to switch between all presets and the banks and slots of a Performance Set. Importing a newer User Space replaces the sets shown.
 4. Select one preset to see its settings, or two to compare them.
 5. Edit a copy changes labels, mixer levels, filter cutoff and resonance, level and pan.
 6. Select presets and choose Export to write them to a folder or stick.

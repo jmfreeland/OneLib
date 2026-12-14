@@ -221,6 +221,38 @@ juce::Rectangle<int> SetGrid::cellBounds (int i) const
     return { area.getX() + x0, area.getY() + y0, x1 - x0, y1 - y0 };
 }
 
+StatsPanel::StatsPanel()
+{
+    for (auto* b : { &wholeBtn, &userSpaceBtn })
+    {
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (4711);
+        b->setMouseClickGrabsKeyboardFocus (false);
+        b->onClick = [this] { if (onScope) onScope(); };
+        addChildComponent (*b);
+    }
+    wholeBtn.setToggleState (true, juce::dontSendNotification);
+    wholeBtn.setTooltip ("Count every preset in the library, including ones imported on their own");
+    userSpaceBtn.setTooltip ("Count only the presets in the User Space you last imported");
+}
+
+void StatsPanel::set (Library::Stats s)
+{
+    stats = std::move (s);
+    wholeBtn.setVisible (hasChoice());
+    userSpaceBtn.setVisible (hasChoice());
+    if (! hasChoice()) wholeBtn.setToggleState (true, juce::dontSendNotification);
+    repaint();
+}
+
+void StatsPanel::resized()
+{
+    auto row = getLocalBounds().withTrimmedTop (56).removeFromTop (24);
+    wholeBtn.setBounds (row.removeFromLeft (112));
+    row.removeFromLeft (6);
+    userSpaceBtn.setBounds (row.removeFromLeft (96));
+}
+
 void StatsPanel::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds();
@@ -230,7 +262,11 @@ void StatsPanel::paint (juce::Graphics& g)
     g.drawText (juce::String (stats.presets) + (stats.presets == 1 ? " preset" : " presets"), r.removeFromTop (34), juce::Justification::centredLeft);
     g.setColour (muted);
     g.setFont (font (12.0f));
-    g.drawText (stats.scope.isEmpty() ? "in the whole library" : "in the User Space " + stats.scope, r.removeFromTop (18), juce::Justification::centredLeft);
+    const auto about = ! stats.scope.isEmpty() ? "in the User Space " + stats.scope
+                     : hasChoice() ? juce::String (stats.inUserSpace) + " from " + stats.userSpaceFile + ", " + juce::String (stats.all - stats.inUserSpace) + " added on their own"
+                     : "in the whole library";
+    g.drawText (about, r.removeFromTop (18), juce::Justification::centredLeft);
+    if (hasChoice()) r.removeFromTop (30);                                   // room for the two buttons
 
     const auto heading = [&] (const juce::String& t)
     {
@@ -432,6 +468,7 @@ MainComponent::MainComponent (Library& l)
         else if (s >= 0) say ("Sent " + PerformanceSet::slotName (slot) + " to " + midi.chosen().name + ". The One needs Set "
                               + juce::String (library.sets()[(size_t) s].number) + " loaded.");
     };
+    summary.onScope = [this] { refreshSummary(); };
     refreshPorts();
     favorite.setTooltip ("Press F to add or remove the selected preset");
     favorite.setMouseClickGrabsKeyboardFocus (false);    // so the arrow keys keep working
@@ -607,12 +644,14 @@ void MainComponent::refilter()
     hint.setText (library.entries().empty()
                       ? "Your library is empty.\n\nOn the Moog One, export All Data (User Space) to a USB stick.\nThen drop the file here, or choose Import."
                       : "No presets match.", juce::dontSendNotification);
-    summary.set (library.stats());
+    refreshSummary();
     summary.setVisible (mode == Mode::empty && ! library.entries().empty());
     const int total = (int) library.entries().size(), shown = (int) visible.size();
     count.setText (total == shown ? plural (total, "preset") : juce::String (shown) + " of " + plural (total, "preset"), juce::dontSendNotification);
     updateGrid();
 }
+
+void MainComponent::refreshSummary() { summary.set (library.stats (summary.userSpaceOnly())); }
 
 void MainComponent::clearFilters()
 {
@@ -957,7 +996,7 @@ void MainComponent::showSelection()
         {
             title.setText (ids.isEmpty() ? juce::String() : plural (ids.size(), "preset") + " selected", juce::dontSendNotification);
             subtitle.setText (ids.isEmpty() ? "Select a preset to see its settings, or two to compare them." : "", juce::dontSendNotification);
-            summary.set (library.stats());
+            refreshSummary();
             setMode (Mode::empty);
         }
     });

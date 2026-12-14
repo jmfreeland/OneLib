@@ -135,7 +135,7 @@ int main (int argc, char** argv)
         CHECK (e.name == "PAD" && e.category == "KEYS" && e.mood == "DARK" && e.comment == "Say \"hi\"\n");
         CHECK (lib.slotsOf (e.id) == juce::StringArray ("A1", "H8"));
         {
-            const auto st = lib.stats();
+            const auto st = lib.stats (true);
             CHECK (st.presets == 1 && st.setsUsed == 1 && st.slotsFilled == 2 && st.inSets == 1 && st.sameSound == 0 && st.planned == 0);
             CHECK (st.types.size() == 1 && st.types[0] == std::make_pair (juce::String ("MULTI"), 1));
             CHECK (st.categories.size() == 1 && st.categories[0].first == "KEYS");
@@ -145,9 +145,10 @@ int main (int argc, char** argv)
             const auto extra = temp.getChildFile ("extra.m1p");
             extra.replaceWithText (sample ("EXTRA"));
             lib.commit (Library::prepareImport (lib.presetsDir(), { extra.getFullPathName() }, lib.ids()));
-            CHECK (lib.entries().size() == 2 && lib.stats().presets == 1 && lib.stats().scope == "MY ONE #1 .m1u");
+            CHECK (lib.entries().size() == 2 && lib.stats (true).presets == 1 && lib.stats (true).scope == "MY ONE #1 .m1u");
+            CHECK (lib.stats().presets == 2 && lib.stats().scope.isEmpty() && lib.stats().all == 2 && lib.stats().inUserSpace == 1);
             Library again (lib2);
-            CHECK (again.entries().size() == 2 && again.stats().presets == 1 && again.stats().scope == "MY ONE #1 .m1u");
+            CHECK (again.entries().size() == 2 && again.stats (true).presets == 1 && again.stats().presets == 2 && again.stats().userSpaceFile == "MY ONE #1 .m1u");
         }
         {
             // Adding a set writes a copy and leaves the original alone
