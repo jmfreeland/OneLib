@@ -81,9 +81,12 @@ public:
     void remove (const juce::String& id);                                       // moves the file to the Trash
     juce::StringArray exportTo (const juce::StringArray& ids, const juce::File& folder) const; // never overwrites
 
-    // Writes a copy of a User Space next to it with the new sets added, as "<name> NEW SETS.m1u".
-    // Returns the file written. Throws if the new sets are empty or the file can't be made.
-    juce::File writeUserSpaceWithPlan (const juce::File& original, AddedSets& added) const;
+    // Writes a copy of a User Space, as the file named, with the new sets added. A file already there is replaced,
+    // but never the original. Returns the file written. Throws if the new sets are empty or the file can't be made.
+    juce::File writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added) const;
+    static juce::File suggestedUserSpaceFile (const juce::File& original);   // "<name> NEW SETS.m1u" beside it, not yet taken
+
+    void renamePlanned (int index, const juce::String& name);               // names are capitals, as on the One
 
     bool useTrash = true;                                                       // tests: delete instead
 

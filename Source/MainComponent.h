@@ -127,6 +127,7 @@ private:
     void toggleFavorite (const juce::String& id);
     void toggleThumbsDown (const juce::String& id);
     void chooseWriteUserSpace();
+    void renameOpenSet();
     void chooseImport();
     void chooseExport();
     void removeSelected();

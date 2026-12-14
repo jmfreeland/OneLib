@@ -375,16 +375,40 @@ void Library::remove (const juce::String& id)
     save();
 }
 
-juce::File Library::writeUserSpaceWithPlan (const juce::File& original, AddedSets& added) const
+juce::File Library::suggestedUserSpaceFile (const juce::File& original)
 {
-    if (plannedSets.empty()) throw Error ("There are no new sets yet");
     const auto base = original.getFileNameWithoutExtension().trimEnd() + " NEW SETS";
     auto target = original.getSiblingFile (base + ".m1u");
     for (int n = 2; target.exists(); ++n) target = original.getSiblingFile (base + " " + juce::String (n) + ".m1u");
-    added = addSetsToUserSpace (original, target, plannedSets, juce::Time::getCurrentTime());
-    original.getSiblingFile ("._" + target.getFileName()).deleteFile();   // macOS can add this on FAT sticks
-    if (added.sets == 0) { target.deleteFile(); throw Error ("None of the presets in the new sets are in that User Space"); }
     return target;
+}
+
+juce::File Library::writeUserSpaceWithPlan (const juce::File& original, juce::File target, AddedSets& added) const
+{
+    if (plannedSets.empty()) throw Error ("There are no new sets yet");
+    if (! target.hasFileExtension ("m1u")) target = target.getSiblingFile (target.getFileName() + ".m1u");
+    if (target == original) throw Error ("That would replace the User Space you started from. Choose another name");
+    // Written under another name first, so a failed attempt leaves any file already there alone
+    const auto partial = target.getSiblingFile (target.getFileName() + ".partial");
+    partial.deleteFile();
+    try { added = addSetsToUserSpace (original, partial, plannedSets, juce::Time::getCurrentTime()); }
+    catch (...) { partial.deleteFile(); throw; }
+    if (added.sets == 0) { partial.deleteFile(); throw Error ("None of the presets in the new sets are in that User Space"); }
+    if (target.exists() && ! target.deleteFile()) { partial.deleteFile(); throw Error ("Could not replace the existing file"); }
+    if (! partial.moveFileTo (target)) { partial.deleteFile(); throw Error ("Could not save the file"); }
+    target.getSiblingFile ("._" + target.getFileName()).deleteFile();   // macOS can add this on FAT sticks
+    return target;
+}
+
+void Library::renamePlanned (int index, const juce::String& name)
+{
+    if (! juce::isPositiveAndBelow (index, (int) plannedSets.size())) return;
+    auto& set = plannedSets[(size_t) index];
+    if (set.name == setplan::favoritesName) throw Error ("This set follows your favorites, so its name stays");
+    const auto n = name.trim().toUpperCase();
+    if (n.isEmpty()) throw Error ("A set needs a name");
+    set.name = n;
+    save();
 }
 
 juce::StringArray Library::exportTo (const juce::StringArray& ids, const juce::File& folder) const

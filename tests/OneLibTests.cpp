@@ -171,6 +171,33 @@ int main (int argc, char** argv)
             CHECK_THROWS (addSetsToUserSpace (junkFile (temp), temp.getChildFile ("no.m1u"), { more }, juce::Time::getCurrentTime()));
             CHECK (! temp.getChildFile ("no.m1u").exists());                                              // no half-made copy
         }
+        {
+            // Naming the new User Space, and the new sets
+            PerformanceSet one;
+            one.name = "BASSES";
+            one.slots[0] = { "x", "PAD" };
+            PerformanceSet favs;
+            favs.name = setplan::favoritesName;
+            favs.slots[0] = { "x", "PAD" };
+            lib.setPlan ({ one, favs });
+            lib.renamePlanned (0, "  my bass set ");
+            CHECK (lib.plan()[0].name == "MY BASS SET");
+            CHECK_THROWS (lib.renamePlanned (0, "   "));
+            CHECK_THROWS (lib.renamePlanned (1, "NOPE"));                                                // follows the favorites
+            CHECK (Library::suggestedUserSpaceFile (file).getFileName() == "MY ONE #1 NEW SETS.m1u" || Library::suggestedUserSpaceFile (file).getFileName().endsWith (" 2.m1u"));
+            AddedSets added;
+            const auto target = temp.getChildFile ("Chosen name");                                       // no extension given
+            const auto first = lib.writeUserSpaceWithPlan (file, target, added);
+            CHECK (first.getFileName() == "Chosen name.m1u" && first.existsAsFile() && added.sets == 2);
+            const auto size = first.getSize();
+            first.replaceWithText ("old");
+            lib.writeUserSpaceWithPlan (file, first, added);                                             // replaces what is there
+            CHECK (first.getSize() == size && ! temp.getChildFile ("Chosen name.m1u.partial").exists());
+            CHECK_THROWS (lib.writeUserSpaceWithPlan (file, file, added));                               // never the original
+            CHECK_THROWS (lib.writeUserSpaceWithPlan (junkFile (temp), temp.getChildFile ("bad.m1u"), added));
+            CHECK (! temp.getChildFile ("bad.m1u").exists() && ! temp.getChildFile ("bad.m1u.partial").exists());
+            CHECK (readUserSpace (first, [] (const juce::String&, const std::string&) { return juce::String ("p"); }, {})[1].name == "MY BASS SET");
+        }
         auto stopped = Library::prepareImport (lib.presetsDir(), { file.getFullPathName() }, {}, [] (double p) { return p <= 0.0; });
         CHECK (stopped.cancelled && ! stopped.sets);
         const auto junk = temp.getChildFile ("junk.m1u");

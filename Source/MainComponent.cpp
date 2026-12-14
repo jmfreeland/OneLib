@@ -12,7 +12,7 @@ juce::Font font (float h, bool bold = false)
     return juce::Font (juce::FontOptions ("Helvetica Neue", h, bold ? juce::Font::bold : juce::Font::plain));
 }
 
-constexpr int addMissingId = 9001, makePlanId = 9002, writePlanId = 9003;         // in the view menu
+constexpr int addMissingId = 9001, makePlanId = 9002, writePlanId = 9003, renamePlanId = 9004;         // in the view menu
 
 int planned (const std::vector<PerformanceSet>& sets)
 {
@@ -541,6 +541,7 @@ void MainComponent::refreshFilters()
         for (const auto& s : library.plan()) view.addItem ("New " + juce::String (s.number) + ": " + s.name, id++);
         if (const int n = library.plan().empty() ? 0 : planned (setplan::missing (library.plan(), library.entries())); n > 0)
             view.addItem ("Add " + plural (n, "preset") + " not in a new set", addMissingId);
+        if (! library.plan().empty()) view.addItem ("Rename the open new set...", renamePlanId);
         if (! library.plan().empty()) view.addItem ("Write the new sets into a User Space...", writePlanId);
         view.addItem (library.plan().empty() ? "Make new sets by sound" : "Start the new sets over...", makePlanId);
     }
@@ -668,9 +669,10 @@ const PerformanceSet* MainComponent::shown() const
 void MainComponent::viewChosen()
 {
     const int id = view.getSelectedId();
-    if (id != addMissingId && id != makePlanId && id != writePlanId) { showSet (id - 2); return; }
+    if (id != addMissingId && id != makePlanId && id != writePlanId && id != renamePlanId) { showSet (id - 2); return; }
     view.setSelectedId (shownSet + 2, juce::dontSendNotification);
     if (id == writePlanId) { chooseWriteUserSpace(); return; }
+    if (id == renamePlanId) { renameOpenSet(); return; }
     if (id == makePlanId)
     {
         if (library.plan().empty()) { makePlan(); return; }
@@ -1141,15 +1143,43 @@ void MainComponent::chooseWriteUserSpace()
     {
         const auto original = c.getResult();
         if (original == juce::File()) return;
-        attempt ([&]
+        chooser = std::make_unique<juce::FileChooser> ("Name the new User Space", Library::suggestedUserSpaceFile (original), "*.m1u");
+        chooser->launchAsync (F::saveMode | F::canSelectFiles | F::warnAboutOverwriting, [this, original] (const juce::FileChooser& named)
         {
-            AddedSets added;
-            const auto file = library.writeUserSpaceWithPlan (original, added);
-            auto m = "Wrote " + file.getFileName() + " with " + plural (added.sets, "new set") + " (" + added.names.joinIntoString (", ") + ")";
-            if (added.missing > 0) m << ". " << plural (added.missing, "slot") << " left empty: not in that User Space";
-            say (m + ". Importing it on the One replaces everything on it, so export a backup first.");
+            const auto target = named.getResult();
+            if (target == juce::File()) return;
+            attempt ([&]
+            {
+                AddedSets added;
+                const auto file = library.writeUserSpaceWithPlan (original, target, added);
+                auto m = "Wrote " + file.getFileName() + " with " + plural (added.sets, "new set") + " (" + added.names.joinIntoString (", ") + ")";
+                if (added.missing > 0) m << ". " << plural (added.missing, "slot") << " left empty: not in that User Space";
+                say (m + ". Importing it on the One replaces everything on it, so export a backup first.");
+            });
         });
     });
+}
+
+void MainComponent::renameOpenSet()
+{
+    const auto* set = shown();
+    if (! showingPlan() || set == nullptr) { say ("Open one of the new sets first, then rename it", true); return; }
+    const int index = shownSet - planBase;
+    auto* w = new juce::AlertWindow ("Rename " + set->name, "The name the One shows for this Performance Set.", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", set->name);
+    w->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, index] (int result)
+    {
+        if (result != 1) return;
+        const auto name = w->getTextEditorContents ("name");
+        attempt ([&]
+        {
+            library.renamePlanned (index, name);
+            refreshFilters();
+            showSet (planBase + index);
+        });
+    }), true);
 }
 
 void MainComponent::removeSelected()
