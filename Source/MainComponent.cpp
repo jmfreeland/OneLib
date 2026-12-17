@@ -1225,7 +1225,7 @@ void MainComponent::nameAndWriteUserSpace (const juce::File& original)
                 if (added.missing > 0) why.add (plural (added.missing, "slot") + " not in that User Space");
                 m << why.joinIntoString (", ");
             }
-            say (m + ". Importing it on the One replaces everything on it, so export a backup first. The first restart afterwards may be slow, so give it a good while before you power cycle.");
+            say (m + ". Importing it on the One replaces everything on it, so export a backup first. Remove the USB stick before restarting. The first restart afterwards may be slow, so give it a good while before you power cycle.");
         });
     });
 }
