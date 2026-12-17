@@ -80,7 +80,7 @@ void MidiOut::timerCallback()
     if (onSent) onSent (pending, output != nullptr);
 }
 
-// Untested on hardware: whether the One treats Bank Select as choosing a Performance Set.
+// Bank Select picks the Performance Set on the One (firmware 1.8.2), and the Program Change that follows takes effect in it.
 bool MidiOut::selectSet (int setNumber)
 {
     if (output == nullptr || ! juce::isPositiveAndBelow (setNumber - 1, 128)) return false;

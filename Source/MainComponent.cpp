@@ -451,14 +451,14 @@ MainComponent::MainComponent (Library& l)
     channel.setTooltip ("Must match MIDI In Channel in the One's settings");
     for (int c = 1; c <= 16; ++c) channel.addItem ("Ch " + juce::String (c), c);
     channel.onChange = [this] { midi.setChannel (channel.getSelectedId()); };
-    selectSetBtn.setTooltip ("Experiment: sends Bank Select and Program Change 1 to ask the One to load the Performance Set shown");
+    selectSetBtn.setTooltip ("Sends Bank Select and Program Change 1 to make the One load the Performance Set shown");
     selectSetBtn.onClick = [this]
     {
         const auto& sets = library.sets();
         const bool written = showingPlan() && shown() != nullptr && shown()->onOne > 0;     // a new set that is on the One now
         if (! written && ! juce::isPositiveAndBelow (shownSet, (int) sets.size())) return;
         const int n = written ? shown()->onOne : sets[(size_t) shownSet].number;
-        if (midi.selectSet (n)) { if (! written) lastSet = shownSet; say ("Sent Bank Select (MSB 0, LSB " + juce::String (n - 1) + ") and Program Change 1. Did the One switch to Set " + juce::String (n) + "?"); }
+        if (midi.selectSet (n)) { if (! written) lastSet = shownSet; say ("Sent Bank Select (MSB 0, LSB " + juce::String (n - 1) + ") and Program Change 1 to load Set " + juce::String (n) + " on the One."); }
         else say ("The MIDI port is not connected", true);
     };
     midi.onPortsChanged = [this] { refreshPorts(); };

@@ -65,5 +65,5 @@ Pass: it loads, shows the new name and sounds darker. Then export it again from 
 - What has changed in the NRPN list since the 2019 manual?
 - Which value wins when a parameter and its `knobs/` copy disagree?
 - How are accented characters stored in names?
-- Does Bank Select change the Performance Set? Owners report that Program Change 0-63 picks a slot in the current one
+- ~~Does Bank Select change the Performance Set?~~ Yes, on firmware 1.8.2: Bank Select MSB 0, LSB set number minus 1, then Program Change 0 (reported working by the owner; the Select set button sends this)
 - Are changes made by NRPN kept when a preset is saved on the One? One forum post says most are not, in some firmware
